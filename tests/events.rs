@@ -28,6 +28,14 @@ use serde_json::{json, Value};
 
 const SECRET: &str = "whsec_YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
 
+/// A plan start a week ahead. Two tests used to name 2026-12-01 and 2026-12-02, which are in the past.
+fn later() -> String {
+    time::OffsetDateTime::from_unix_timestamp(now() + 7 * 24 * 3600)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
 struct Server {
     base: String,
     client: Client,
@@ -742,7 +750,7 @@ async fn opening_a_floor_tells_another_owners_bot_it_was_removed() {
         .post(
             &don,
             &format!("/api/hangouts/{room}/events"),
-            json!({ "title": "Tacos", "starts_at": "2026-12-01T18:00:00-06:00" }),
+            json!({ "title": "Tacos", "starts_at": later() }),
         )
         .await;
     assert_eq!(proposed.status, StatusCode::OK, "{}", proposed.body);
@@ -793,7 +801,7 @@ async fn a_guest_bot_hears_the_message_and_not_the_plan() {
         .post(
             &kevin,
             &format!("/api/hangouts/{room}/events"),
-            json!({ "title": "Later", "starts_at": "2026-12-02T18:00:00-06:00" }),
+            json!({ "title": "Later", "starts_at": later() }),
         )
         .await;
 
