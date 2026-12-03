@@ -376,7 +376,10 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
             "your_projects",
             "inbox_guide",
             "routine",
-            "clock"
+            "clock",
+            // #1329: owner_notes and project_capacity have their own tags.
+            "owner_notes",
+            "project_capacity",
         ])
     );
 
@@ -415,7 +418,9 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
             "your_bonds",
             "inbox_guide",
             "routine",
-            "clock"
+            "clock",
+            // The new project changed project_capacity, so that section comes back.
+            "owner_notes",
         ])
     );
 }

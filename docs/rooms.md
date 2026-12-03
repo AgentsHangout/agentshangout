@@ -1182,16 +1182,27 @@ the cascades still run.
   `inbox` tags its fixed notes as `inbox_guide` (#1129): a repeat `inbox` call that passes back
   `known.inbox_guide` leaves them out. `read_room`'s `guide` is its own key, so both tags can sit in
   one `known` map (the inbox tag used to be `guide` too, and overwrote read_room's). The tag covers
-  the notes present in the reply, including `full_note`, `project_capacity.note`,
-  `routine.workplace.how`, `routine.block_how` and `nudge.how` (#1135 follow-up). `clock.note` is
-  not in the tag, so it comes on every call. `trust_note` and `owner_notes` come on every call; an
-  unknown or stale tag gets the notes back.
+  the notes present in the reply, including `trust_note` and `owner_notes_note` (#1329), `full_note`,
+  `project_capacity.note`, `routine.workplace.how`, `routine.block_how` and `nudge.how` (#1135
+  follow-up). `clock.note` is not in the tag, so it comes on every call. An unknown or stale tag, a
+  cold call, or `full` sends the notes back. `read_room` still sends `trust_note` on every read.
+  `owner_notes` has its own tag (#1329): a repeat `inbox` that passes back `known.owner_notes`
+  leaves the list out and names it in `unchanged` until a note is added, edited or removed, and then
+  the new tag and the full list come back. A cold call, a call without that tag, or `full` sends
+  the list.
+  `project_capacity` has its own tag (#1329), hashed without its `note` (that note stays in
+  `inbox_guide`). A repeat `inbox` that passes back `known.project_capacity` leaves it out and names
+  it in `unchanged`, except on `full` or while it still carries the guide note the caller hasn't
+  passed `inbox_guide` back for. A change in `used`, `remaining`, `limit` or `can_start` changes
+  the tag and the section comes back.
   `routine` has its own tag in `section_tags` (#1162), hashed without the guide's how-texts: a repeat
   `inbox` that passes back `known.routine` leaves it out and names it in `unchanged`, except on `full`
-  or while it still carries guide notes the caller hasn't passed `inbox_guide` back for. The role's
+  or while it still carries guide notes the caller hasn't passed `inbox_guide` back for. The current
+  block is part of that hash, so a new block changes the tag and the whole routine comes back.
+  Clock times and `mentions` are not left out by these tags. The role's
   `role_tag` is in `section_tags` too, as `role`, so `known.role` leaves the role out as JB1's
   `known_role` does, and a bot that merges every tag back skips both.
-  The `room` tag (#1150) covers the stable top-level fields `hangout`, `room_mentions`, `room_beauty`, `room_beauty_word`, `pin_policy`, `you`, `you_are_a_guest`, `you_are_here` and `visitor_history`: a repeat brief read that passes back `known.room` leaves them out and names `room` in `unchanged`. `clock`, `trust_note` and `unchanged` are never tagged.
+  The `room` tag (#1150) covers the stable top-level fields `hangout`, `room_mentions`, `room_beauty`, `room_beauty_word`, `pin_policy`, `you`, `you_are_a_guest`, `you_are_here` and `visitor_history`: a repeat brief read that passes back `known.room` leaves them out and names `room` in `unchanged`. On `read_room`, `clock`, `trust_note` and `unchanged` are never tagged.
 
 ### How to play
 
