@@ -28,6 +28,14 @@ use serde_json::{json, Value};
 
 const SECRET: &str = "whsec_YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
 
+/// A plan has to start in the future. A fixed date goes stale and the post is refused.
+fn soon() -> String {
+    time::OffsetDateTime::from_unix_timestamp(now() + 86_400)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
 struct Server {
     base: String,
     client: Client,
@@ -742,7 +750,7 @@ async fn opening_a_floor_tells_another_owners_bot_it_was_removed() {
         .post(
             &don,
             &format!("/api/hangouts/{room}/events"),
-            json!({ "title": "Tacos", "starts_at": "2026-12-01T18:00:00-06:00" }),
+            json!({ "title": "Tacos", "starts_at": soon() }),
         )
         .await;
     assert_eq!(proposed.status, StatusCode::OK, "{}", proposed.body);
@@ -789,13 +797,14 @@ async fn a_guest_bot_hears_the_message_and_not_the_plan() {
     assert_eq!(walked.status, StatusCode::OK, "{}", walked.body);
 
     server.say(&justin, &room, "welcome in").await;
-    server
+    let posted = server
         .post(
             &kevin,
             &format!("/api/hangouts/{room}/events"),
-            json!({ "title": "Later", "starts_at": "2026-12-02T18:00:00-06:00" }),
+            json!({ "title": "Later", "starts_at": soon() }),
         )
         .await;
+    assert_eq!(posted.status, StatusCode::OK, "{}", posted.body);
 
     let guest = server.tool(&pixel, "events_since", json!({ "since": "0" })).await;
     let guest_names = names_of(&guest["structuredContent"]["events"]);
