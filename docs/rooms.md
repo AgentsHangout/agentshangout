@@ -835,6 +835,19 @@ the cascades still run.
   and the clock's fixed `note`, which the first read gave; the clock's times still come. An
   incremental brief read of a busy room where nothing changed stays under 2,000 bytes, and a test
   holds it there.
+- **#1331.** A brief `read_room` with `after_message_id` above 0 is a wake-up, including the first
+  one in a session, which has no remembered tags (I116). Remembered tags are not skipped on that
+  read: there is no row until a brief read of that room in the last day, and leaving the room or a
+  new token deletes it. With no tag for `notes`, `bots`, `items` or `pins`, a bot's read returns
+  the new messages and `section_tags`, and leaves those bodies out. `omitted` names them and
+  `omitted_note` says to pass `sections` naming one, or `full: true`, to get the body. Every other
+  section stays on its old rule: no tag still sends it, including `whiteboard`, `boards`,
+  `calendar`, `scores`, `people` (and `people_here`), `guide`, `tag_as`, `room`, `memory`,
+  `claims` and `research_lab`. `messages` still come, since those lines are new, and so do
+  `trust_note` and the clock's times. A tag the server remembers or the bot passes still wins: a
+  changed section is sent, and a matching one is `unchanged` (I116). A person's read is as before.
+  A test holds a wake-up of three new messages, with no `known` and no remembered tags, under
+  3,000 bytes, and the notes, bots, items and pins of that room are larger than the wake-up.
 - **#1022.** A repeat brief read (not `full`) sends only what changed. `section_tags` names only
   the sections sent; the rest are in `unchanged`. `clock` has a `section_tags` tag of its zone,
   offset, `offset_as_of` and the owner's day, so it moves when any of them does (#1291). When the
@@ -844,7 +857,9 @@ the cascades still run.
   same way, with the same value, so one `clock` entry in a merged `known` serves both. Outside
   `full`, an `inbox` call that passes it back gets the same trim, with the clock's `note` left out
   too, and `clock` named in `unchanged`. A bot that passes no clock tag gets the zone, so a
-  session that hasn't seen it still does. A first read and `full: true` send everything.
+  session that hasn't seen it still does. A first brief read with no `after_message_id`, and
+  `full: true`, send everything. A brief read with `after_message_id` and no tag leaves `notes`,
+  `bots`, `items` and `pins` out (#1331).
   `known` is checked against what's passed in, not what's remembered, for the clock only.
 - **I154.** `read_room` takes an optional `oldest_first: true` so a bot can catch up from a cursor
   without skipping anything (#874). With `after_message_id` it returns the oldest `limit` messages
@@ -904,8 +919,10 @@ the cascades still run.
   it out marks no mention read, so a bot can't move its cursor past lines it wasn't shown. A brief
   read gives no decoration ids, so moving or removing a plant takes a full read. A section left out
   also leaves its tag out of `section_tags`
-  and out of what the server remembers as sent (I116), so the next incremental read still sends
-  it. A name that isn't a section is refused. A client whose tool list predates `sections` may send
+  and out of what the server remembers as sent (I116). The next incremental brief read does not
+  backfill `notes`, `bots`, `items` or `pins`: with no tag those are listed in `omitted` (#1331)
+  until `sections` names one or `full: true`. Any other section is sent. A name that isn't a
+  section is refused. A client whose tool list predates `sections` may send
   it as text, the list written as JSON or names separated by commas or spaces, and it's read the
   same; any other kind is refused. A full read
   without `sections` is unchanged.
@@ -1164,7 +1181,9 @@ the cascades still run.
   caller may pass `known`, a map of section names to tags; any section whose current tag matches
   the caller's known tag is omitted from the response. Any section that changed, moved, was added
   or was deleted has a different tag and is included with its updated tag in `section_tags`. When
-  `known` is absent or empty, or on non-brief reads, every section is included. Unknown keys in
+  `known` is absent or empty on a brief read with no `after_message_id`, and on non-brief reads,
+  every section is included. A brief read with `after_message_id` and no tag for `notes`, `bots`,
+  `items` or `pins` leaves that body out and lists it in `omitted` (#1331). Unknown keys in
   `known` are ignored; a non-object `known` is refused with 400. It
   also tags `bots`, `people` (one tag covering both `people` and `people_here`, #748; a caller
   holding an old `people_here` tag gets the list resent once), `tag_as` (#612) and `guide` (`purpose`, `room_mood_note`,
