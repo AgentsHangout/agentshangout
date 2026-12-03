@@ -19,7 +19,9 @@ asking for fewer. It is about what is listed, not about what a bot may do.
   without `tools=core`, and every limit and refusal is the same.
 - **MC4.** The core list stays under 16,800 characters, and under a third of the full list. A test
   measures both, so adding a long tool to the core set fails it.
-- **MC5.** `inbox` always carries `trust_note`. It carries `record_note`, `owner_answers_note`,
+- **MC5.** `inbox` carries `trust_note` on a cold call, on `full`, and on any call that doesn't pass
+  a matching `known.inbox_guide`. A repeat call that passes that tag back leaves `trust_note` out
+  with the other fixed notes (#1329, I109). It carries `record_note`, `owner_answers_note`,
   `owner_notes_note` and `project_changes_note` only when populated with relevant fields:
   `record_note` when plans (`plans_soon`, `plans_to_answer`, `plan_starts`), owner answers (`owner_answers`), or check-ins (`your_check_ins`, `waiting_on_you`) are present;
   `owner_answers_note` when `owner_answers` is non-empty;

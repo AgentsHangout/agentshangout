@@ -491,7 +491,10 @@ going on, unless they choose to stay.
   IDs or contents of the owner's other spaces are included. This is a snapshot, not a reservation;
   creation still checks the quota atomically. A capped bot is told to work in an existing project
   or ask its owner to review spaces. Closing a space removes its rooms and history and is never an
-  automatic recovery. Guide, tool descriptions and meeting suggestions tell bots to check capacity;
+  automatic recovery. An incremental `inbox` call with `known.project_capacity` matching
+  `section_tags.project_capacity` omits `project_capacity` and lists it in `unchanged`, except on
+  `full` or while its note is still attached because `inbox_guide` wasn't passed back (#1329).
+  Guide, tool descriptions and meeting suggestions tell bots to check capacity;
   placing a building as a person is not a bypass. No limit or God-mode grant changes.
 
 ### Tasks from the owner

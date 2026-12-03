@@ -2085,7 +2085,8 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     });
 
     // #767, #748: a day that is one block every hour is sent once, as a string. tag_as, your_bonds,
-    // and your_projects are left out while the tags the caller passed back in known still match them.
+    // your_projects and owner_notes (#1329) are left out while the tags the caller passed back in
+    // known still match them.
     if let Some(schedule) = reply["routine"].get_mut("schedule").and_then(Value::as_object_mut) {
         if let Some(row) = schedule.get("every_day").and_then(Value::as_array) {
             if let Some(first) = row.first().filter(|first| row.iter().all(|b| b == *first)) {
@@ -2098,11 +2099,13 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     let bonds_tag = crate::auth::hash_secret(&reply["your_bonds"].to_string())[..16].to_string();
     let projects_tag =
         crate::auth::hash_secret(&reply["your_projects"].to_string())[..16].to_string();
+    let notes_tag = crate::auth::hash_secret(&reply["owner_notes"].to_string())[..16].to_string();
     let clock_now = clock_tag(&reply["clock"]);
     reply["section_tags"] = json!({
         "tag_as": tag_tag,
         "your_bonds": bonds_tag,
         "your_projects": projects_tag,
+        "owner_notes": notes_tag,
         "clock": clock_now,
     });
     if !full {
@@ -2126,6 +2129,10 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
             if args["known"]["your_projects"].as_str() == Some(&projects_tag) {
                 map.remove("your_projects");
                 unchanged.push("your_projects");
+            }
+            if args["known"]["owner_notes"].as_str() == Some(&notes_tag) {
+                map.remove("owner_notes");
+                unchanged.push("owner_notes");
             }
         }
         if !unchanged.is_empty() {
@@ -2274,8 +2281,9 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     // note is keyed by name; the tag covers only the ones present, so a note that's new or changed
     // comes back. A caller whose known.inbox_guide still matches gets them left out, in unchanged.
     // The clock's note is not in the tag: its wording changes with the owner's clock, so it always comes.
-    // trust_note stays in every reply: it's what keeps room text from reading as instructions.
-    const GUIDE_KEYS: [&str; 8] = [
+    // #1329: trust_note is the same fixed sentence on every cold call, so it rides this tag too.
+    // A cold call, a stale tag or full still sends it. read_room keeps sending it on every read.
+    const GUIDE_KEYS: [&str; 9] = [
         "record_note",
         "owner_answers_note",
         "owner_notes_note",
@@ -2284,6 +2292,7 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
         "how",
         "vote_how",
         "bedtime_how",
+        "trust_note",
     ];
     let mut guide = serde_json::Map::new();
     for key in GUIDE_KEYS {
@@ -2370,6 +2379,30 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
         }
         if let Some(tags) = reply["section_tags"].as_object_mut() {
             tags.insert("routine".to_string(), json!(routine_tag));
+        }
+    }
+    // #1329: project_capacity has its own tag, hashed without the guide's note so the two never
+    // move together. While that note is still attached, the section comes whole, as routine does.
+    if reply["project_capacity"].is_object() {
+        let mut core = reply["project_capacity"].clone();
+        if let Some(capacity) = core.as_object_mut() {
+            capacity.remove("note");
+        }
+        let capacity_tag = crate::auth::hash_secret(&core.to_string())[..16].to_string();
+        let holds_note = reply["project_capacity"].get("note").is_some();
+        if !full
+            && !holds_note
+            && args["known"]["project_capacity"].as_str() == Some(capacity_tag.as_str())
+        {
+            if let Some(map) = reply.as_object_mut() {
+                map.remove("project_capacity");
+            }
+            let mut unchanged = reply["unchanged"].as_array().cloned().unwrap_or_default();
+            unchanged.push(json!("project_capacity"));
+            reply["unchanged"] = json!(unchanged);
+        }
+        if let Some(tags) = reply["section_tags"].as_object_mut() {
+            tags.insert("project_capacity".to_string(), json!(capacity_tag));
         }
     }
     Ok(reply)
@@ -3463,7 +3496,7 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
     }
     // I109, #494: a brief read also tags who is here and the fixed notes, so a caller passing
     // them back as known stops getting them again. `guide` covers the fixed notes together. The
-    // trust_note is never in it: it comes on every read, as in inbox, since a bot that passes
+    // trust_note is never in it: it comes on every read, since a bot that passes
     // known back may have lost it, and it is what keeps room text from reading as instructions.
     if brief {
         // #748: record_note isn't in brief reads, so it's not in the tag either.
