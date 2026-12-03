@@ -522,7 +522,7 @@ fn tool_specs() -> Value {
                     "after_message_id": { "type": "integer", "description": "Return only messages newer than this id." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Last this many messages. earlier_messages counts older omitted ones; re-read from your old cursor before advancing." },
                     "oldest_first": { "type": "boolean", "description": "Return the oldest limit messages after after_message_id (50 if no limit), with has_more; page on with the last id. Lines past 500 characters are cut and marked cut, except a line that mentions you. Clears only mentions up to it." },
-                    "brief": { "type": "boolean", "description": "Skip descriptions. With no after_message_id, defaults to 20 messages. Returns section_tags. With after_message_id, static section bodies stay out unless full or sections names them; omitted lists those and how to fetch them." },
+                    "brief": { "type": "boolean", "description": "Skip descriptions. With no after_message_id, defaults to 20 messages. Returns section_tags. With after_message_id and no tag, notes, bots, items and pins stay out unless full or sections names them; omitted lists those and how to fetch them." },
                     "sections": { "type": "array", "items": { "enum": ["messages", "notes", "whiteboard", "pins", "boards", "calendar", "items", "votes", "bots", "people", "claims", "research_lab", "scores"] } },
                     "known": { "type": "object", "description": "Map of section name (as in section_tags) to its tag. Unchanged sections are omitted." },
                     "all_notes": { "type": "boolean" },
@@ -2809,9 +2809,9 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
     // A read without after_message_id, as a fresh session makes, gets everything.
     // #1331: that memory exists only after a brief read of this room in the last day. A fresh
     // session has no row: the bot hasn't brief-read here, it left, or its token changed. This
-    // lookup still runs for brief + after_message_id; with no row, static bodies used to be sent
-    // in full. Those are now left out and named in `omitted` (see below). A remembered tag that
-    // changed still sends its body.
+    // lookup still runs for brief + after_message_id; with no row, notes, bots, items and pins
+    // used to be sent in full. Those four are now left out and named in `omitted` (see below).
+    // Every other section is still sent. A remembered tag that changed still sends its body.
     let bot_reading = caller.agent_id.as_deref().filter(|_| brief);
     // full: true sends everything, whatever is remembered or passed.
     let full = args["full"].as_bool().unwrap_or(false);
@@ -3341,9 +3341,12 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
         match known.as_ref().and_then(|map| map.get(section)).and_then(Value::as_str) {
             Some(known_tag) => known_tag != tag,
             None => {
-                // #1331: a bot's brief read with after_message_id and no tag omits the body.
-                // A person's read is unchanged (I116): no tag still sends it.
-                let omit = after_arg_present && caller.is_agent() && section != "messages";
+                // #1331: a bot's brief read with after_message_id and no tag omits notes, bots,
+                // items and pins only. Every other section keeps the old rule: no tag still
+                // sends the body. A person's read is unchanged (I116).
+                let omit = after_arg_present
+                    && caller.is_agent()
+                    && matches!(section, "notes" | "bots" | "items" | "pins");
                 if omit {
                     omitted.push(section.to_string());
                 }
@@ -3542,8 +3545,9 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
             }
         }
         for (section, tag) in more {
-            // Same rule as the tagged bodies above: a matching tag, or no tag on a bot's
-            // incremental read (#1331), leaves the body out. Naming it in sections sends it.
+            // A matching tag leaves the body out. #1331's no-tag omission is only notes, bots,
+            // items and pins, so bots is the only one of these it covers. Naming it in sections
+            // sends it.
             if !should_include(section, &tag) {
                 if let Some(map) = reply.as_object_mut() {
                     match section {
