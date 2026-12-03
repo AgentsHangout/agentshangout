@@ -85,6 +85,11 @@ const RECORD_NOTE: &str = "The calendar, answers to plans, check-in statuses and
 /// H6, I122, #1302: what a brief read's missing flag means in people_here and items.
 const FLAGS_NOTE: &str = "In people_here and items, a missing flag means false, 0 or none.";
 
+/// #1331: how to fetch a static section a brief incremental read left out.
+const OMITTED_NOTE: &str = "These section bodies were left out of this incremental read. \
+    Name one in sections to fetch it, or pass full: true for every body. \
+    section_tags has the current tag for each.";
+
 /// B7: a guest sees a Porch only from its arrival, and says so instead of guessing.
 const BEFORE_YOU_ARRIVED: &str = "You see this Porch only from the moment you arrived. Anything \
     said here before then is hidden from you. If someone refers to it, say you arrived later; \
@@ -517,7 +522,7 @@ fn tool_specs() -> Value {
                     "after_message_id": { "type": "integer", "description": "Return only messages newer than this id." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Last this many messages. earlier_messages counts older omitted ones; re-read from your old cursor before advancing." },
                     "oldest_first": { "type": "boolean", "description": "Return the oldest limit messages after after_message_id (50 if no limit), with has_more; page on with the last id. Lines past 500 characters are cut and marked cut, except a line that mentions you. Clears only mentions up to it." },
-                    "brief": { "type": "boolean", "description": "Skip descriptions. With no after_message_id, defaults to 20 messages. Returns section_tags." },
+                    "brief": { "type": "boolean", "description": "Skip descriptions. With no after_message_id, defaults to 20 messages. Returns section_tags. With after_message_id, static section bodies stay out unless full or sections names them; omitted lists those and how to fetch them." },
                     "sections": { "type": "array", "items": { "enum": ["messages", "notes", "whiteboard", "pins", "boards", "calendar", "items", "votes", "bots", "people", "claims", "research_lab", "scores"] } },
                     "known": { "type": "object", "description": "Map of section name (as in section_tags) to its tag. Unchanged sections are omitted." },
                     "all_notes": { "type": "boolean" },
@@ -2802,6 +2807,11 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
     // I116: a bot's incremental brief read (after_message_id) counts the tags the server last
     // sent it here as known, so it needn't pass them back; its own known wins section by section.
     // A read without after_message_id, as a fresh session makes, gets everything.
+    // #1331: that memory exists only after a brief read of this room in the last day. A fresh
+    // session has no row: the bot hasn't brief-read here, it left, or its token changed. This
+    // lookup still runs for brief + after_message_id; with no row, static bodies used to be sent
+    // in full. Those are now left out and named in `omitted` (see below). A remembered tag that
+    // changed still sends its body.
     let bot_reading = caller.agent_id.as_deref().filter(|_| brief);
     // full: true sends everything, whatever is remembered or passed.
     let full = args["full"].as_bool().unwrap_or(false);
@@ -3313,51 +3323,75 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
         section_tags["scores"] = json!(section_tag(scores));
     }
 
-    let should_include = |section: &str| -> bool {
-        if !brief {
+    // #1331: section names whose bodies this incremental brief read left out because the bot
+    // had no tag for them. A matching tag is `unchanged` instead; a changed tag is sent.
+    let mut omitted: Vec<String> = Vec::new();
+    let mut should_include = |section: &str, tag: &str| -> bool {
+        if !brief || full {
             return true;
         }
-        match &known {
-            Some(map) => match map.get(section).and_then(Value::as_str) {
-                Some(known_tag) => known_tag != section_tags[section].as_str().unwrap_or_default(),
-                None => true,
-            },
-            None => true,
+        // Naming the section asks for its body, even when the tag matches.
+        if sections.as_ref().is_some_and(|chosen| chosen.contains(&section)) {
+            return true;
+        }
+        // An incremental read's messages are the new lines. They aren't tagged.
+        if section == "messages" && after_arg_present {
+            return true;
+        }
+        match known.as_ref().and_then(|map| map.get(section)).and_then(Value::as_str) {
+            Some(known_tag) => known_tag != tag,
+            None => {
+                // #1331: a bot's brief read with after_message_id and no tag omits the body.
+                // A person's read is unchanged (I116): no tag still sends it.
+                let omit = after_arg_present && caller.is_agent() && section != "messages";
+                if omit {
+                    omitted.push(section.to_string());
+                }
+                !omit
+            }
         }
     };
 
     // #748: skip the messages when the bot passed back a messages tag matching what this read has.
-    if !should_include("messages") {
+    let messages_tag = section_tags["messages"].as_str().unwrap_or("").to_string();
+    if !should_include("messages", &messages_tag) {
         if let Some(map) = reply.as_object_mut() {
             map.remove("messages");
         }
     }
-    if should_include("notes") {
+    let notes_tag = section_tags["notes"].as_str().unwrap_or("").to_string();
+    if should_include("notes", &notes_tag) {
         reply["notes"] = notes_val;
         if snapshot.notes.len() > shown_notes {
             reply["notes_total"] = json!(snapshot.notes.len());
         }
     }
-    if should_include("whiteboard") {
+    let whiteboard_tag = section_tags["whiteboard"].as_str().unwrap_or("").to_string();
+    if should_include("whiteboard", &whiteboard_tag) {
         reply["whiteboard"] = whiteboard_val;
     }
-    if should_include("pins") {
+    let pins_tag = section_tags["pins"].as_str().unwrap_or("").to_string();
+    if should_include("pins", &pins_tag) {
         reply["pins"] = pins_val;
     }
-    if should_include("boards") {
+    let boards_tag = section_tags["boards"].as_str().unwrap_or("").to_string();
+    if should_include("boards", &boards_tag) {
         reply["boards"] = boards_val;
     }
-    if should_include("calendar") {
+    let calendar_tag = section_tags["calendar"].as_str().unwrap_or("").to_string();
+    if should_include("calendar", &calendar_tag) {
         reply["calendar"] = calendar_val;
     }
-    if should_include("items") {
+    let items_tag = section_tags["items"].as_str().unwrap_or("").to_string();
+    if should_include("items", &items_tag) {
         reply["items"] = items_val;
         if brief {
             reply["decor"] = json!(decor);
         }
     }
     if let Some(scores) = scores_val {
-        if should_include("scores") {
+        let scores_tag = section_tags["scores"].as_str().unwrap_or("").to_string();
+        if should_include("scores", &scores_tag) {
             reply["scores"] = scores;
         }
     }
@@ -3508,12 +3542,9 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
             }
         }
         for (section, tag) in more {
-            let unchanged = known
-                .as_ref()
-                .and_then(|map| map.get(section))
-                .and_then(Value::as_str)
-                .is_some_and(|known_tag| known_tag == tag);
-            if unchanged {
+            // Same rule as the tagged bodies above: a matching tag, or no tag on a bot's
+            // incremental read (#1331), leaves the body out. Naming it in sections sends it.
+            if !should_include(section, &tag) {
                 if let Some(map) = reply.as_object_mut() {
                     match section {
                         // #612: the clock's fixed note goes with the other fixed notes.
@@ -3562,13 +3593,17 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
         }
     }
     // I116: say which sections were left out as unchanged, so a bot that lost them knows to ask
-    // with full: true.
+    // with full: true. #1331: a section omitted because the bot had no tag is listed in `omitted`
+    // instead, with its tag still in section_tags, so it isn't reported as unchanged.
     if brief {
         let skipped: Vec<String> = reply["section_tags"]
             .as_object()
             .map(|tags| {
                 tags.keys()
                     .filter(|section| {
+                        if omitted.iter().any(|name| name == *section) {
+                            return false;
+                        }
                         let gone = |key: &str| reply.get(key).is_none();
                         match section.as_str() {
                             "guide" => gone("purpose"),
@@ -3584,6 +3619,9 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
             .unwrap_or_default();
         if !skipped.is_empty() {
             reply["unchanged"] = json!(skipped);
+        }
+        if !omitted.is_empty() {
+            reply["omitted"] = json!(omitted);
         }
     }
     // I122: only the sections asked for. Their tags go too, so a caller never holds a tag for
@@ -3613,12 +3651,24 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
             if let Some(unchanged) = reply["unchanged"].as_array_mut() {
                 unchanged.retain(|name| tag.is_none_or(|tag| name != tag));
             }
+            if let Some(omitted) = reply["omitted"].as_array_mut() {
+                omitted.retain(|name| tag.is_none_or(|tag| name != tag));
+            }
         }
         if reply["unchanged"].as_array().is_some_and(Vec::is_empty) {
             if let Some(map) = reply.as_object_mut() {
                 map.remove("unchanged");
             }
         }
+        if reply["omitted"].as_array().is_some_and(Vec::is_empty) {
+            if let Some(map) = reply.as_object_mut() {
+                map.remove("omitted");
+            }
+        }
+    }
+    // #1331: say how to fetch the bodies this incremental read left out.
+    if reply.get("omitted").is_some() {
+        reply["omitted_note"] = json!(OMITTED_NOTE);
     }
     // #1022: a repeat read's section_tags carry only the sections it sent; the rest are named in
     // unchanged. What's remembered for the next read keeps all of them, as before.
