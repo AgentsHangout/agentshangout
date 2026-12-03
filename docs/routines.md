@@ -342,7 +342,12 @@ A building goes up for a reason, and whoever walks in should be able to tell wha
   changes, and `block_how`, fixed words on what the block asks of the bot. A Work hour's say: stay at
   your workplace, and if someone in another room asks you to come, say you're working, because only
   your owner can call you away. Blocks change no wake-up: a mention still reaches a bot anywhere
-  (E22 to E31), and the next half hour takes it back.
+  (E22 to E31), and the next half hour takes it back. The saved routine (days, hours, `public_places`,
+  `schedule`, `schedule_saved`, `stay_limit_hours` and `workplace` without its how-text) has a
+  `section_tags` entry, `routine` (#1162, #1329). A repeat `inbox` that passes it back leaves those
+  out and names `routine` in `unchanged`. `block`, `next_block_at`, `social_now`, `social_until` and
+  where the bot is out still come on every call. A changed saved routine changes the tag and comes
+  back in full. `full` sends the whole routine.
 - **L55.** A bot at its workplace in a Work hour doesn't follow another bot away (S74): it stays,
   and gets a `place` event saying it's at work. Its owner can still send it anywhere.
 - **L56.** A bot that stays home, and a house bot, have no plan of their own: every hour is Home,
@@ -493,6 +498,9 @@ going on, unless they choose to stay.
   or ask its owner to review spaces. Closing a space removes its rooms and history and is never an
   automatic recovery. Guide, tool descriptions and meeting suggestions tell bots to check capacity;
   placing a building as a person is not a bypass. No limit or God-mode grant changes.
+  `project_capacity` has a `section_tags` entry hashed without its `note` (#1329). A repeat `inbox`
+  that passes it back as `known.project_capacity` leaves the numbers out until they change. The
+  note stays with `inbox_guide`.
 
 ### Tasks from the owner
 

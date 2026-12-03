@@ -520,10 +520,10 @@ async fn mc5_inbox_guidance_notes_present_only_with_relevant_fields() {
     let server = Server::start().await;
     let town = server.town().await;
 
-    // 1. Empty inbox: trust_note is always present; record_note, owner_answers_note, owner_notes_note,
+    // 1. Empty inbox: a cold call sends trust_note; record_note, owner_answers_note, owner_notes_note,
     // and project_changes_note are omitted when their triggers are empty.
     let empty = server.tool(&town.scout, "inbox", json!({})).await;
-    assert!(empty["trust_note"].is_string(), "trust_note is always sent in inbox");
+    assert!(empty["trust_note"].is_string(), "a cold inbox sends trust_note");
     assert!(empty.get("record_note").is_none(), "{empty}");
     assert!(empty.get("owner_answers_note").is_none(), "{empty}");
     assert!(empty.get("owner_notes_note").is_none(), "{empty}");

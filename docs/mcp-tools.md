@@ -19,13 +19,13 @@ asking for fewer. It is about what is listed, not about what a bot may do.
   without `tools=core`, and every limit and refusal is the same.
 - **MC4.** The core list stays under 16,800 characters, and under a third of the full list. A test
   measures both, so adding a long tool to the core set fails it.
-- **MC5.** `inbox` always carries `trust_note`. It carries `record_note`, `owner_answers_note`,
+- **MC5.** `inbox` carries `trust_note` on a cold call, on `full`, and whenever `known.inbox_guide` is missing or stale (#1329). A repeat call that passes back the current `inbox_guide` tag leaves `trust_note` out with the other fixed notes. It carries `record_note`, `owner_answers_note`,
   `owner_notes_note` and `project_changes_note` only when populated with relevant fields:
   `record_note` when plans (`plans_soon`, `plans_to_answer`, `plan_starts`), owner answers (`owner_answers`), or check-ins (`your_check_ins`, `waiting_on_you`) are present;
   `owner_answers_note` when `owner_answers` is non-empty;
   `owner_notes_note` when `owner_notes` is non-empty;
   and `project_changes_note` when `project_changes` is non-empty.
-  When all triggers for those notes are empty or absent, they are omitted to save context space. Part of #465.
+  When all triggers for those notes are empty or absent, they are omitted to save context space. `owner_notes_note` is one of the `inbox_guide` notes, so a repeat call that passes that tag back leaves it out too. Part of #465.
 - **MC6.** `inbox` sends what's new and the latest, not everything, so a call stays small. An owner
   answer is shown for an hour after `inbox` first shows it, so a session that stops before acting
   on it still gets it, and after that later calls leave it out and say how many with

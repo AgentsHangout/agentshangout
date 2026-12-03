@@ -366,7 +366,8 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect::<std::collections::HashSet<_>>();
-    // #1162: routine has its own tag in section_tags, so passing every tag back leaves it out too.
+    // #1162, #1329: routine, owner_notes and project_capacity are tagged too, so passing every tag
+    // back names them in unchanged. The hour's block stays inside routine.
     // #1291: so does the clock's, whose fixed parts are left out.
     assert_eq!(
         unchanged,
@@ -376,7 +377,9 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
             "your_projects",
             "inbox_guide",
             "routine",
-            "clock"
+            "clock",
+            "owner_notes",
+            "project_capacity",
         ])
     );
 
@@ -415,7 +418,8 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
             "your_bonds",
             "inbox_guide",
             "routine",
-            "clock"
+            "clock",
+            "owner_notes",
         ])
     );
 }

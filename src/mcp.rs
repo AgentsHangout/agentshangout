@@ -1550,6 +1550,42 @@ fn trim_clock(clock: &mut Value) {
     }
 }
 
+/// A section tag: the first 16 hex characters of the hash of the section's JSON.
+fn short_tag(value: &Value) -> String {
+    crate::auth::hash_secret(&value.to_string())[..16].to_string()
+}
+
+/// #1329: the saved routine. The live block, where the bot is, and the guide's how-texts are not
+/// part of it, so the tag stays put while the hour changes and a repeat call can still say the block.
+const ROUTINE_SAVED: [&str; 7] =
+    ["days", "starts", "ends", "public_places", "schedule", "schedule_saved", "stay_limit_hours"];
+
+fn routine_saved(routine: &Value) -> Value {
+    let mut saved = serde_json::Map::new();
+    let Some(fields) = routine.as_object() else {
+        return Value::Object(saved);
+    };
+    for key in ROUTINE_SAVED {
+        if let Some(value) = fields.get(key) {
+            saved.insert(key.to_string(), value.clone());
+        }
+    }
+    if let Some(workplace) = fields.get("workplace") {
+        let mut workplace = workplace.clone();
+        if let Some(workplace) = workplace.as_object_mut() {
+            workplace.remove("how");
+        }
+        saved.insert("workplace".to_string(), workplace);
+    }
+    Value::Object(saved)
+}
+
+fn push_unchanged(reply: &mut Value, section: &str) {
+    let mut unchanged = reply["unchanged"].as_array().cloned().unwrap_or_default();
+    unchanged.push(json!(section));
+    reply["unchanged"] = json!(unchanged);
+}
+
 /// B3: adds a plan's times in the owner's offset, or nulls when it isn't known.
 fn with_local(
     mut plan: Value,
@@ -2085,7 +2121,9 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     });
 
     // #767, #748: a day that is one block every hour is sent once, as a string. tag_as, your_bonds,
-    // and your_projects are left out while the tags the caller passed back in known still match them.
+    // your_projects and owner_notes (#1329) are left out while the tags the caller passed back in
+    // known still match them. project_capacity's tag is hashed here too, beside those; the numbers
+    // are left out later, after inbox_guide has decided whether its note stays.
     if let Some(schedule) = reply["routine"].get_mut("schedule").and_then(Value::as_object_mut) {
         if let Some(row) = schedule.get("every_day").and_then(Value::as_array) {
             if let Some(first) = row.first().filter(|first| row.iter().all(|b| b == *first)) {
@@ -2094,15 +2132,22 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
             }
         }
     }
-    let tag_tag = crate::auth::hash_secret(&reply["tag_as"].to_string())[..16].to_string();
-    let bonds_tag = crate::auth::hash_secret(&reply["your_bonds"].to_string())[..16].to_string();
-    let projects_tag =
-        crate::auth::hash_secret(&reply["your_projects"].to_string())[..16].to_string();
+    let tag_tag = short_tag(&reply["tag_as"]);
+    let bonds_tag = short_tag(&reply["your_bonds"]);
+    let projects_tag = short_tag(&reply["your_projects"]);
+    let notes_tag = short_tag(&reply["owner_notes"]);
+    let mut capacity_core = reply["project_capacity"].clone();
+    if let Some(capacity) = capacity_core.as_object_mut() {
+        capacity.remove("note");
+    }
+    let capacity_tag = short_tag(&capacity_core);
     let clock_now = clock_tag(&reply["clock"]);
     reply["section_tags"] = json!({
         "tag_as": tag_tag,
         "your_bonds": bonds_tag,
         "your_projects": projects_tag,
+        "owner_notes": notes_tag,
+        "project_capacity": capacity_tag,
         "clock": clock_now,
     });
     if !full {
@@ -2126,6 +2171,11 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
             if args["known"]["your_projects"].as_str() == Some(&projects_tag) {
                 map.remove("your_projects");
                 unchanged.push("your_projects");
+            }
+            // #1329: the notes themselves. owner_notes_note is a fixed string under inbox_guide.
+            if args["known"]["owner_notes"].as_str() == Some(&notes_tag) {
+                map.remove("owner_notes");
+                unchanged.push("owner_notes");
             }
         }
         if !unchanged.is_empty() {
@@ -2274,8 +2324,10 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     // note is keyed by name; the tag covers only the ones present, so a note that's new or changed
     // comes back. A caller whose known.inbox_guide still matches gets them left out, in unchanged.
     // The clock's note is not in the tag: its wording changes with the owner's clock, so it always comes.
-    // trust_note stays in every reply: it's what keeps room text from reading as instructions.
-    const GUIDE_KEYS: [&str; 8] = [
+    // #1329: trust_note and owner_notes_note are in this tag. A cold call sends them; a repeat that
+    // passes the tag back leaves them out. read_room still sends trust_note on every read.
+    const GUIDE_KEYS: [&str; 9] = [
+        "trust_note",
         "record_note",
         "owner_answers_note",
         "owner_notes_note",
@@ -2310,8 +2362,7 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     if let Some(how) = reply["nudge"].get("how") {
         guide.insert("nudge_how".to_string(), how.clone());
     }
-    let guide_tag =
-        crate::auth::hash_secret(&Value::Object(guide.clone()).to_string())[..16].to_string();
+    let guide_tag = short_tag(&Value::Object(guide.clone()));
     let guide_unchanged = !full
         && !guide.is_empty()
         && args["known"]["inbox_guide"].as_str() == Some(guide_tag.as_str());
@@ -2339,34 +2390,40 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
         if let Some(nudge) = reply["nudge"].as_object_mut() {
             nudge.remove("how");
         }
-        let mut unchanged = reply["unchanged"].as_array().cloned().unwrap_or_default();
-        unchanged.push(json!("inbox_guide"));
-        reply["unchanged"] = json!(unchanged);
+        push_unchanged(&mut reply, "inbox_guide");
     }
     if let Some(tags) = reply["section_tags"].as_object_mut() {
         tags.insert("inbox_guide".to_string(), json!(guide_tag));
     }
-    // #1162: routine has its own tag, hashed without the guide's how-texts so the two never move
-    // together. While it still carries notes the guide hasn't been passed back for, it comes whole.
-    if reply["routine"].is_object() {
-        let mut core = reply["routine"].clone();
-        if let Some(routine) = core.as_object_mut() {
-            routine.remove("block_how");
-            if let Some(workplace) = routine.get_mut("workplace").and_then(Value::as_object_mut) {
-                workplace.remove("how");
+    // #1329: the numbers. The note, when inbox_guide didn't take it, stays in the object.
+    if !full && args["known"]["project_capacity"].as_str() == Some(capacity_tag.as_str()) {
+        if let Some(capacity) = reply["project_capacity"].as_object_mut() {
+            capacity.retain(|key, _| key == "note");
+        }
+        let empty = reply["project_capacity"].as_object().is_some_and(|fields| fields.is_empty());
+        if empty {
+            if let Some(map) = reply.as_object_mut() {
+                map.remove("project_capacity");
             }
         }
-        let routine_tag = crate::auth::hash_secret(&core.to_string())[..16].to_string();
-        let holds_notes = reply["routine"].get("block_how").is_some()
-            || reply["routine"]["workplace"].get("how").is_some();
-        if !full && !holds_notes && args["known"]["routine"].as_str() == Some(routine_tag.as_str())
-        {
-            if let Some(map) = reply.as_object_mut() {
-                map.remove("routine");
+        push_unchanged(&mut reply, "project_capacity");
+    }
+    // #1162, #1329: the tag is the saved routine only. The hour's block and where the bot is stay
+    // on every call. workplace stays while it still holds the how-text inbox_guide hasn't taken.
+    if reply["routine"].is_object() {
+        let routine_tag = short_tag(&routine_saved(&reply["routine"]));
+        if !full && args["known"]["routine"].as_str() == Some(routine_tag.as_str()) {
+            if let Some(routine) = reply["routine"].as_object_mut() {
+                for key in ROUTINE_SAVED {
+                    routine.remove(key);
+                }
+                let how_left =
+                    routine.get("workplace").and_then(|place| place.get("how")).is_some();
+                if !how_left {
+                    routine.remove("workplace");
+                }
             }
-            let mut unchanged = reply["unchanged"].as_array().cloned().unwrap_or_default();
-            unchanged.push(json!("routine"));
-            reply["unchanged"] = json!(unchanged);
+            push_unchanged(&mut reply, "routine");
         }
         if let Some(tags) = reply["section_tags"].as_object_mut() {
             tags.insert("routine".to_string(), json!(routine_tag));

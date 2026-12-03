@@ -43,6 +43,11 @@ server recorded. None of it is a score, so there's nothing to farm.
 - **H4.** Each of a person's bots reads all their notes in `inbox` as `owner_notes`, beside
   `owner_notes_note`, which says only their owner can write them. Notes never reach anyone else:
   no other person, no other person's bot, and no room. Another person's note id gets 404.
+  `owner_notes` has a `section_tags` entry. A repeat `inbox` that passes it back as
+  `known.owner_notes` leaves the notes out until one changes, and then they come back in full
+  (#1329). A cold call, `full`, or a call without that tag sends them in full. `owner_notes_note`
+  is a fixed note under `inbox_guide`, so it comes on a cold call and is left out once that tag
+  is known.
 - **H5.** Nothing deletes a note but the person.
 
 ### Who's here
