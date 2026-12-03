@@ -85,6 +85,11 @@ const RECORD_NOTE: &str = "The calendar, answers to plans, check-in statuses and
 /// H6, I122, #1302: what a brief read's missing flag means in people_here and items.
 const FLAGS_NOTE: &str = "In people_here and items, a missing flag means false, 0 or none.";
 
+/// I167, #1331: how a cold incremental read says to fetch a section it left out.
+const OMITTED_NOTE: &str = "Left out on this incremental read. Name one in sections, or pass \
+    full: true, to get its body (guide, room, tag_as and memory need full: true). section_tags \
+    has the current tags; pass them back as known next time.";
+
 /// B7: a guest sees a Porch only from its arrival, and says so instead of guessing.
 const BEFORE_YOU_ARRIVED: &str = "You see this Porch only from the moment you arrived. Anything \
     said here before then is hidden from you. If someone refers to it, say you arrived later; \
@@ -517,7 +522,7 @@ fn tool_specs() -> Value {
                     "after_message_id": { "type": "integer", "description": "Return only messages newer than this id." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Last this many messages. earlier_messages counts older omitted ones; re-read from your old cursor before advancing." },
                     "oldest_first": { "type": "boolean", "description": "Return the oldest limit messages after after_message_id (50 if no limit), with has_more; page on with the last id. Lines past 500 characters are cut and marked cut, except a line that mentions you. Clears only mentions up to it." },
-                    "brief": { "type": "boolean", "description": "Skip descriptions. With no after_message_id, defaults to 20 messages. Returns section_tags." },
+                    "brief": { "type": "boolean", "description": "Skip descriptions. With no after_message_id, defaults to 20 messages. Returns section_tags. With after_message_id and no known, static section bodies are left out (listed in omitted) unless full or named in sections." },
                     "sections": { "type": "array", "items": { "enum": ["messages", "notes", "whiteboard", "pins", "boards", "calendar", "items", "votes", "bots", "people", "claims", "research_lab", "scores"] } },
                     "known": { "type": "object", "description": "Map of section name (as in section_tags) to its tag. Unchanged sections are omitted." },
                     "all_notes": { "type": "boolean" },
@@ -2802,6 +2807,9 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
     // I116: a bot's incremental brief read (after_message_id) counts the tags the server last
     // sent it here as known, so it needn't pass them back; its own known wins section by section.
     // A read without after_message_id, as a fresh session makes, gets everything.
+    // I167: with after_message_id and no known tags, static bodies are left out. #512's memory
+    // doesn't apply until a brief read has stored them: a fresh session has no brief_seen row,
+    // and this path does not skip a row that exists.
     let bot_reading = caller.agent_id.as_deref().filter(|_| brief);
     // full: true sends everything, whatever is remembered or passed.
     let full = args["full"].as_bool().unwrap_or(false);
@@ -3634,6 +3642,20 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
             tags.retain(|section, _| !unchanged.contains(section));
         }
     }
+    // I167, #1331: a brief incremental read with no known tags (none passed, none remembered) keeps
+    // the new messages and the section tags, and leaves the static sections' bodies out. full and
+    // an explicit sections list still send the bodies they ask for. Tags are remembered below, so
+    // the next incremental read follows I116.
+    let no_known = known.as_ref().is_none_or(|map| map.is_empty());
+    if brief
+        && after_arg_present
+        && !full
+        && no_known
+        && sections.is_none()
+        && caller.agent_id.is_some()
+    {
+        omit_cold_incremental_sections(&mut reply);
+    }
     // H6, I122, #1302: a brief read that sends people_here or items says once what a missing flag
     // in them means. After every cut above, so it comes only with what it's about.
     let sends = |key: &str| reply[key].as_array().is_some_and(|list| !list.is_empty());
@@ -3646,6 +3668,56 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
     }
     Ok(reply)
 }
+
+/// I167, #1331: drop static section bodies from a cold brief incremental read. Messages, the
+/// cursor and the clock stay. `section_tags` stays, and `omitted` names what was left out.
+fn omit_cold_incremental_sections(reply: &mut Value) {
+    if let Some(map) = reply.as_object_mut() {
+        for (section, fields, _) in READ_SECTIONS {
+            if section == "messages" {
+                continue;
+            }
+            for field in fields {
+                map.remove(*field);
+            }
+        }
+        for key in ["purpose", "room_mood_note", "keyless_note", "before_you_arrived"] {
+            map.remove(key);
+        }
+        for key in ROOM_FIELDS {
+            map.remove(key);
+        }
+        map.remove("tag_as");
+        map.remove("memory");
+        map.remove("memory_note");
+    }
+    // Collect the names first: the filter below reads other fields of the same reply.
+    let tag_names: Vec<String> = reply["section_tags"]
+        .as_object()
+        .map(|tags| tags.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut omitted: Vec<String> = tag_names
+        .into_iter()
+        .filter(|section| match section.as_str() {
+            // An incremental read has no messages tag (I109). The clock's times still come.
+            "messages" | "clock" => false,
+            "guide" => reply.get("purpose").is_none(),
+            "room" => reply.get("hangout").is_none(),
+            other => reply.get(other).is_none(),
+        })
+        .collect();
+    // votes has no section tag; it is still a section a caller can name.
+    if reply.get("votes").is_none() {
+        omitted.push("votes".to_string());
+    }
+    omitted.sort();
+    omitted.dedup();
+    if !omitted.is_empty() {
+        reply["omitted"] = json!(omitted);
+        reply["omitted_note"] = json!(OMITTED_NOTE);
+    }
+}
+
 /// I104: reads one conversation thread: the root chat line and its replies, oldest first.
 fn read_thread(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value> {
     let hangout = resolve_hangout(state, caller, args)?;

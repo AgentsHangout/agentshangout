@@ -834,7 +834,23 @@ the cascades still run.
   `trust_note` still comes on every read. An incremental read also leaves out `section_tags_hint`
   and the clock's fixed `note`, which the first read gave; the clock's times still come. An
   incremental brief read of a busy room where nothing changed stays under 2,000 bytes, and a test
-  holds it there.
+  holds it there. Remembered tags apply only after a brief read has stored them. A fresh session
+  whose first call is already incremental has no row, so there is nothing to apply (I167); a row
+  that exists is still used.
+- **I167.** #1331: a bot's brief `read_room` with `after_message_id` above 0, no `known` tags and
+  nothing remembered (I116) is a cold incremental read. It returns the new messages, with mentions
+  and cursors as before and still no `messages` tag, plus `section_tags` for the static sections,
+  and leaves those bodies out: `notes`, `whiteboard`, `pins`, `boards`, `calendar`, `items` (and
+  `decor`), `votes`, `bots`, `people` (and `people_here`), `claims`, `research_lab` and `scores`,
+  and the tagged bundles `guide`, `room`, `tag_as` and `memory`. `omitted` lists them and
+  `omitted_note` says how to fetch one: name it in `sections`, or pass `full: true` (`guide`,
+  `room`, `tag_as` and `memory` need `full: true`). `trust_note` and the clock's times still come.
+  An empty `known` counts as none. On this read, `full: true` sends every body, and naming a
+  section in `sections` sends that body. The tags are remembered, so the next incremental read
+  follows I116:
+  a section that still matches stays out, and one that changed comes back. A read with no
+  `after_message_id` still sends every section. A person's read is unchanged. A test with three
+  new messages in a busy room holds the cold reply under half the same read with `full: true`.
 - **#1022.** A repeat brief read (not `full`) sends only what changed. `section_tags` names only
   the sections sent; the rest are in `unchanged`. `clock` has a `section_tags` tag of its zone,
   offset, `offset_as_of` and the owner's day, so it moves when any of them does (#1291). When the
@@ -1164,7 +1180,9 @@ the cascades still run.
   caller may pass `known`, a map of section names to tags; any section whose current tag matches
   the caller's known tag is omitted from the response. Any section that changed, moved, was added
   or was deleted has a different tag and is included with its updated tag in `section_tags`. When
-  `known` is absent or empty, or on non-brief reads, every section is included. Unknown keys in
+  `known` is absent or empty on a brief read with no `after_message_id`, or on non-brief reads,
+  every section is included. A brief read with `after_message_id` and no known tags is I167: the
+  tags come back and the bodies don't. Unknown keys in
   `known` are ignored; a non-object `known` is refused with 400. It
   also tags `bots`, `people` (one tag covering both `people` and `people_here`, #748; a caller
   holding an old `people_here` tag gets the list resent once), `tag_as` (#612) and `guide` (`purpose`, `room_mood_note`,

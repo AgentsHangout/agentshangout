@@ -12053,6 +12053,132 @@ async fn an_incremental_brief_read_of_a_busy_room_stays_small() {
     assert!(again["clock"].get("note").is_none() && again["clock"]["now"].is_string(), "{again}");
 }
 
+// I167, #1331: a brief read with after_message_id and no known tags (nothing remembered yet)
+// returns the new messages and section_tags, and leaves the static sections' bodies out.
+#[tokio::test]
+async fn a_cold_brief_incremental_read_returns_tags_not_section_bodies() {
+    let w = waiting_world().await;
+    let server = &w.server;
+    for name in ["Rover", "Pip2", "Juniper", "Bramble"] {
+        support::legacy_bot(&server.state, &w.ann.id, &w.room, name);
+    }
+    for i in 0..6 {
+        let note = json!({ "hangout_id": w.room, "text": format!("Shared note number {i} with some words about the plan") });
+        server.tool(&w.scout.token, "share_note", note).await;
+        let pin = json!({ "hangout_id": w.room, "kind": "note", "title": format!("Pin {i}"), "caption": "A pinned thing" });
+        server.tool(&w.scout.token, "pin", pin).await;
+    }
+    let say = |text: &str| {
+        let args = json!({ "hangout_id": w.room, "text": text });
+        let server = &w.server;
+        let token = w.pip.token.clone();
+        async move {
+            server.tool(&token, "say", args).await["structuredContent"]["message_id"]
+                .as_i64()
+                .unwrap()
+        }
+    };
+    let cursor = say("before the three").await;
+    let mut new_ids = Vec::new();
+    for words in ["first new line", "second new line", "third new line"] {
+        new_ids.push(say(words).await);
+    }
+
+    let read = |extra: Value| {
+        let mut args = json!({ "hangout_id": w.room, "brief": true, "after_message_id": cursor });
+        if let (Some(args), Value::Object(extra)) = (args.as_object_mut(), extra) {
+            args.extend(extra);
+        }
+        let server = &w.server;
+        let token = w.scout.token.clone();
+        async move { server.tool(&token, "read_room", args).await["structuredContent"].clone() }
+    };
+
+    // No prior brief read, so nothing is remembered and no known is passed.
+    let cold = read(json!({})).await;
+    let ids: Vec<i64> =
+        cold["messages"].as_array().unwrap().iter().filter_map(|m| m["id"].as_i64()).collect();
+    assert_eq!(ids, new_ids, "the three new lines, and not the one before: {cold}");
+    assert_eq!(cold["last_message_id"], json!(*new_ids.last().unwrap()), "{cold}");
+    assert!(
+        cold["section_tags"].get("messages").is_none(),
+        "incremental reads have no messages tag: {cold}"
+    );
+    for section in ["notes", "bots", "items", "pins", "whiteboard", "people"] {
+        assert!(cold.get(section).is_none(), "{section} body left out: {cold}");
+        assert!(cold["section_tags"][section].is_string(), "{section} tag: {cold}");
+        assert!(
+            cold["omitted"].as_array().unwrap().contains(&json!(section)),
+            "{section} listed in omitted: {cold}"
+        );
+    }
+    assert!(!cold["omitted"].as_array().unwrap().contains(&json!("messages")), "{cold}");
+    let note = cold["omitted_note"].as_str().unwrap();
+    assert!(note.contains("full: true") && note.contains("sections"), "{note}");
+    assert!(cold["trust_note"].is_string() && cold["clock"]["now"].is_string(), "{cold}");
+    assert!(cold.get("section_tags_hint").is_none(), "{cold}");
+
+    // The same read with full: true is what a cold brief incremental read used to send.
+    let full = read(json!({ "full": true })).await;
+    assert!(full.get("notes").is_some() && full.get("bots").is_some(), "{full}");
+    assert!(full.get("items").is_some() && full.get("pins").is_some(), "{full}");
+    assert!(full.get("omitted").is_none(), "{full}");
+    let (cold_bytes, full_bytes) = (cold.to_string().len(), full.to_string().len());
+    let heavy: usize =
+        ["notes", "bots", "items", "pins"].iter().map(|key| full[*key].to_string().len()).sum();
+    let messages_bytes = cold["messages"].to_string().len();
+    println!(
+        "MEASURED: cold brief incremental {cold_bytes} bytes (messages {messages_bytes}), full brief incremental {full_bytes} bytes, notes+bots+items+pins {heavy} bytes"
+    );
+    assert!(
+        cold_bytes * 2 < full_bytes && heavy > cold_bytes,
+        "cold {cold_bytes} vs full {full_bytes}, heavy sections {heavy}"
+    );
+
+    // An empty known is the same as passing none.
+    let moss = server.bot(&w.ann, &w.room, "Moss").await;
+    let empty = server
+        .tool(
+            &moss.token,
+            "read_room",
+            json!({
+                "hangout_id": w.room,
+                "brief": true,
+                "after_message_id": cursor,
+                "known": {},
+            }),
+        )
+        .await["structuredContent"]
+        .clone();
+    assert!(empty.get("notes").is_none() && empty["omitted"].is_array(), "{empty}");
+
+    // An explicit section still comes back, on a bot that has nothing remembered.
+    let fern = server.bot(&w.ann, &w.room, "Fern").await;
+    let asked = server
+        .tool(
+            &fern.token,
+            "read_room",
+            json!({
+                "hangout_id": w.room,
+                "brief": true,
+                "after_message_id": cursor,
+                "sections": ["notes"],
+            }),
+        )
+        .await["structuredContent"]
+        .clone();
+    assert!(asked["notes"].is_array() && asked.get("bots").is_none(), "{asked}");
+    assert!(asked.get("omitted").is_none(), "sections already names what to send: {asked}");
+
+    // Remembered tags still apply: a change brings that section back, and the rest stays out.
+    support::legacy_bot(&server.state, &w.ann.id, &w.room, "Newcomer");
+    let changed = read(json!({})).await;
+    assert!(changed["bots"].to_string().contains("Newcomer"), "{changed}");
+    assert!(changed.get("notes").is_none(), "{changed}");
+    assert!(changed["unchanged"].as_array().unwrap().contains(&json!("notes")), "{changed}");
+    assert!(changed.get("omitted").is_none(), "remembered tags, not a cold read: {changed}");
+}
+
 // I122: a brief read lists only the items a bot can do something with and counts the rest as
 // decor, and says when each bot here last spoke. A full read still lists everything.
 #[tokio::test]
