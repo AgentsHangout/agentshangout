@@ -2691,6 +2691,47 @@ fn names(tools: &[Value]) -> Vec<String> {
     tools.iter().map(|tool| tool["name"].as_str().unwrap().to_string()).collect()
 }
 
+// MC7 (#1328): an argument a tool doesn't take is named, with the closest one it does, and the
+// call still runs.
+#[tokio::test]
+async fn unknown_tool_arguments_are_named_with_the_closest_one() {
+    let server = Server::start().await;
+    let (room, justin, _) = server.room().await;
+    let (scout, _) = server.bot(&justin, &room, "Scout").await;
+    let call = |name: &'static str, arguments: Value| {
+        let server = &server;
+        let scout = scout.clone();
+        async move {
+            let reply = server
+                .mcp(
+                    &scout,
+                    json!(1),
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                )
+                .await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+            reply.body["result"].clone()
+        }
+    };
+    let read =
+        support::structured(call("read_room", json!({ "hangout_id": room, "after": 5 })).await);
+    assert_eq!(
+        read["structuredContent"]["warning"],
+        "unknown argument \"after\" was ignored; did you mean \"after_message_id\"?",
+        "{read}"
+    );
+    let plain = support::structured(call("read_room", json!({ "hangout_id": room })).await);
+    assert!(plain["structuredContent"].get("warning").is_none(), "{plain}");
+    // A JSON tool carries it as a field, and a key nothing is close to gets no guess.
+    let inbox = support::structured(call("inbox", json!({ "ful": true, "zzzzzz": 1 })).await);
+    let warning = inbox["structuredContent"]["warning"].as_str().unwrap();
+    assert!(warning.contains("\"ful\" was ignored; did you mean \"full\"?"), "{warning}");
+    assert!(
+        warning.contains("\"zzzzzz\" was ignored") && !warning.contains("zzzzzz\" was ignored;")
+    );
+}
+
 #[tokio::test]
 async fn tools_core_lists_a_small_set_and_the_default_stays_whole() {
     let server = Server::start().await;
