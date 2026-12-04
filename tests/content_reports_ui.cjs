@@ -116,7 +116,10 @@ const reportButton = node => all(node).find(node => node.tag === 'button' && tex
   // Exercise the actual room renderers: they must report the selected record, never a pasted id.
   ui = setup();
   const message = { id: 17, kind: 'message', person_id: 'other', speaker: 'Bo', body: 'Hi', created_at: 1 };
-  reportButton(ui.context.messageRow(message)).onclick();
+  // #1325: a chat line's Report is a small inline link, not a 48px toolbar button.
+  const lineReport = reportButton(ui.context.messageRow(message));
+  assert.ok(lineReport.class.includes('msg-report') && !lineReport.class.includes('wd-btn'), lineReport.class);
+  lineReport.onclick();
   const messageDialog = ui.dialogs.at(-1);
   field(messageDialog, 'reason').value = 'minor_safety';
   await send(messageDialog);
