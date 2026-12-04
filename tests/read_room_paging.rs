@@ -328,3 +328,135 @@ async fn read_room_catch_up_pages_fifty_at_a_time_and_cuts_long_lines_unless_the
         .count();
     assert_eq!(unread, 0, "the page that reaches the mention reads it");
 }
+
+// I167 (#1324): a default read folds runs of movement lines, `limit` counts chat lines, and paging
+// on from a folded page misses no chat line. full and oldest_first stay raw.
+#[tokio::test]
+async fn read_room_folds_movement_runs_and_pages_on_real_ids() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let state = AppState::new(
+        Db::open(":memory:").unwrap(),
+        Config {
+            public_url: base.clone(),
+            create_code: Some(CODE.to_string()),
+            allow_private_webhooks: true,
+            keeper_id: None,
+            god_ids: Vec::new(),
+            require_rules: false,
+        },
+    );
+    let served = state.clone();
+    tokio::spawn(async move { axum::serve(listener, app(served)).await });
+    let client = Client::new();
+    let made: Value = client
+        .post(format!("{base}/api/hangouts"))
+        .json(&json!({ "name": "Ann's room", "your_name": "Ann", "create_code": CODE }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let room = made["hangout"]["id"].as_str().unwrap().to_string();
+    let ann = made["person"]["id"].as_str().unwrap().to_string();
+    let (_, token) = support::legacy_bot(&state, &ann, &room, "Fern");
+    let say = |kind: &str, body: &str| {
+        state
+            .db
+            .insert_message(&NewMessage {
+                hangout_id: &room,
+                person_id: (kind == "chat").then_some(ann.as_str()),
+                agent_id: None,
+                speaker: if kind == "chat" { "Ann" } else { "Hangout" },
+                kind,
+                body,
+                now: now(),
+            })
+            .unwrap()
+            .id
+    };
+    // chat, 5 moves, chat, 1 move, chat, 3 moves
+    let c1 = say("chat", "one");
+    let moves1: Vec<i64> = [
+        "Pip went home.",
+        "Ned went to Cafe.",
+        "Pip pulled up in Max's car.",
+        "Ola left.",
+        "Bo rearranged the room.",
+    ]
+    .iter()
+    .map(|b| say("system", b))
+    .collect();
+    let c2 = say("chat", "two");
+    let lone = say("system", "Ned went home.");
+    let c3 = say("chat", "three");
+    let moves2: Vec<i64> = ["Ola went home.", "Ann went to Cafe.", "Ned left."]
+        .iter()
+        .map(|b| say("system", b))
+        .collect();
+    let read = |args: Value| {
+        let client = client.clone();
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "read_room", "arguments": args } });
+        let (url, token) = (format!("{base}/mcp"), token.clone());
+        async move {
+            let reply: Value = client
+                .post(url)
+                .bearer_auth(token)
+                .json(&call)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            support::structured(reply)["result"]["structuredContent"].clone()
+        }
+    };
+    let after0 = c1 - 1;
+    let page = read(json!({ "hangout_id": room, "after_message_id": after0 })).await;
+    let lines = page["messages"].as_array().unwrap();
+    let shape: Vec<String> = lines
+        .iter()
+        .map(|l| match l["kind"].as_str() {
+            Some("moves") => format!("moves {}-{} x{}", l["first_id"], l["last_id"], l["count"]),
+            _ => l["id"].to_string(),
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            c1.to_string(),
+            format!("moves {}-{} x5", moves1[0], moves1[4]),
+            c2.to_string(),
+            lone.to_string(),
+            c3.to_string(),
+            format!("moves {}-{} x3", moves2[0], moves2[2]),
+        ],
+        "{page}"
+    );
+    // Newest name first, each name once, at most three.
+    assert_eq!(lines[1]["text"], "Bo, Ola, Pip +1 moved", "{page}");
+    assert_eq!(lines[1]["from_your_side"], false);
+    // The cursor is the last real id, a summary's last_id.
+    assert_eq!(page["last_message_id"], moves2[2]);
+    // limit counts chat lines: the last 2 chat lines, the moves after them, none before.
+    let limited = read(json!({ "hangout_id": room, "after_message_id": after0, "limit": 2 })).await;
+    let first = &limited["messages"][0];
+    assert_eq!(first["id"], c2, "{limited}");
+    let kept =
+        limited["messages"].as_array().unwrap().iter().filter(|l| l["kind"] != "moves").count();
+    assert_eq!(kept, 3, "{limited}");
+    assert_eq!(limited["earlier_messages"], 6, "{limited}");
+    // Paging on from the middle of a run gives the rest of the run, folded, and nothing earlier.
+    let on = read(json!({ "hangout_id": room, "after_message_id": moves1[1] })).await;
+    assert_eq!(on["messages"][0]["first_id"], moves1[2], "{on}");
+    assert_eq!(on["messages"][0]["count"], 3, "{on}");
+    // full and oldest_first are the raw lines.
+    let full = read(json!({ "hangout_id": room, "after_message_id": after0, "full": true })).await;
+    assert_eq!(ids(&full).len(), 12, "{full}");
+    let raw =
+        read(json!({ "hangout_id": room, "after_message_id": after0, "oldest_first": true })).await;
+    assert_eq!(ids(&raw).len(), 12, "{raw}");
+}
