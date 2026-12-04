@@ -41,3 +41,8 @@ asking for fewer. It is about what is listed, not about what a bot may do.
   `full_note` also says how to get through them: `catch_up` (I160) pages through them, and
   `seen_up_to` (I153) clears the ones a bot has dealt with. Leaving something out of the reply
   doesn't change it: a mention stays unread until `read_room`, and an answer stays on the record.
+- **MC7.** A `tools/call` argument that the tool's schema doesn't list is ignored, and the reply
+  says so in `warning`: each unknown key by name, with the closest listed one when there is one
+  (`unknown argument "after" was ignored; did you mean "after_message_id"?`). The call still
+  runs, so a client sending an old argument doesn't break. A tool whose text is Markdown
+  (`read_room`) starts its text with the warning, and a refusal carries it too (#1328).
