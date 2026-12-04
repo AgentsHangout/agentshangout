@@ -9577,7 +9577,15 @@ function createPanels(root) {
       zone.divider.hidden = !!maximized || !members.length;
       const buttons = members.map(([, panel]) => panel.tab);
       if (buttons.length !== zone.tabs.children.length || buttons.some((button, i) => zone.tabs.children[i] !== button)) zone.tabs.replaceChildren(...buttons);
-      place(zone.tabs, { ...rect, h: tabHeight });
+      // M12 (#835): while typing, the active window lifts onto the keyboard and its tab strip goes
+      // with it, right above it, instead of staying under the keyboard. A window cut to fit leaves
+      // room for the strip at the top.
+      const allocated = { ...rect, y: rect.y + tabHeight, h: Math.max(1, rect.h - tabHeight) };
+      let shown = active && !maximized ? liftAboveKeyboard(active, allocated, area) : allocated;
+      if (tabHeight && shown.y < area.y + tabHeight) {
+        shown = { ...shown, y: area.y + tabHeight, h: Math.max(1, shown.h - (area.y + tabHeight - shown.y)) };
+      }
+      place(zone.tabs, { ...rect, y: shown.y - tabHeight, h: tabHeight });
       const vertical = edge === 'left' || edge === 'right';
       place(zone.divider, vertical
         ? { x: edge === 'left' ? rect.x + rect.w : rect.x - 8, y: rect.y, w: 8, h: rect.h }
@@ -9588,9 +9596,9 @@ function createPanels(root) {
         panel.el.hidden = maximized ? panel !== maximized : panel !== active;
         panel.tab.setAttribute('aria-selected', String(panel === active));
         panel.tab.tabIndex = panel === active ? 0 : -1;
-        panel.allocated = { ...rect, y: rect.y + tabHeight, h: Math.max(1, rect.h - tabHeight) };
+        panel.allocated = allocated;
         // M12 (#835): a window docked in a phone zone lifts its composer too, not only a floating one.
-        place(panel.el, liftAboveKeyboard(panel, panel === maximized ? area : panel.allocated, area));
+        place(panel.el, panel === maximized ? liftAboveKeyboard(panel, area, area) : panel === active ? shown : allocated);
       }
     }
     for (const [name, panel] of panels) {

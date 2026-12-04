@@ -95,6 +95,22 @@ await wait();
 passed.push(await check('maximized docked window', 0));
 panels.maximize('room');
 await wait();
+// Two windows docked together show a tab strip. While typing, the strip goes up with the window, so
+// it sits right above it and not under the keyboard or behind the window.
+panels.add('people', 'People', {}, h('div', {}, 'Everyone here'));
+panels.dock('people', 'right');
+panels.open('people');
+panels.open('room');
+await wait();
+const strip = () => [...root.querySelectorAll('.window-zone-tabs')].find(el => !el.hidden).getBoundingClientRect();
+await type(true);
+const tabs = strip(), lifted = measure();
+const tabsOk = Math.round(tabs.bottom) <= lifted.panelTop + 1 && tabs.top >= 0 && tabs.bottom <= H - KEYBOARD;
+await type(false);
+const back = strip();
+results['tab strip while typing'] = { tabs: [Math.round(tabs.top), Math.round(tabs.bottom)], lifted, back: [Math.round(back.top), Math.round(back.bottom)], tabsOk };
+passed.push(tabsOk && back.top !== tabs.top);
+panels.close?.('people');
 panels.dock('room', 'float');
 await wait();
 document.querySelector('#results').textContent = JSON.stringify(results, null, 1);

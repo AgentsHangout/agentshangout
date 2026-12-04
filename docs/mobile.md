@@ -67,7 +67,8 @@ Portrait pins it to the bottom, with safe-area padding. Landscape turns it into 
   (#835): the bottom tabs step aside and the open sheet ends where the keyboard starts, whether the
   browser shrinks the page or only the visual viewport. A floating chat window moves down so its
   bottom edge is on the keyboard, and is cut shorter only when it is taller than the space above.
-  Its resize grip and the room it reserves wait too. Leaving the box brings the tabs, the grip and
+  Its resize grip and the room it reserves wait too. Windows docked together keep their tab strip
+  right above the lifted window, so you can switch while typing. Leaving the box brings the tabs, the grip and
   the window's saved place back with no gap. `dockComposer` in `web/app.js` sets the state, and the
   windows lay out again on its `composerdock` event. `node tests/composer_keyboard_ui.cjs` runs the
   docked sheet against a stub keyboard, and `python mobile_rust/tests/composer_float.py` runs the
