@@ -377,10 +377,11 @@ function contentReportDialog(kind, id, label) {
   return dialog;
 }
 
-function contentReportButton(kind, id, label, { enabled = false, own = false, buttonText = 'Report', wide = false } = {}) {
+// #1325: `inline` is the small link a chat line carries, so the line keeps its height.
+function contentReportButton(kind, id, label, { enabled = false, own = false, buttonText = 'Report', wide = false, inline = false } = {}) {
   if (!enabled || own || id == null) return null;
   return h('button', {
-    type: 'button', class: `wd-btn${wide ? ' wide' : ''}`, 'aria-label': `Report ${label}`,
+    type: 'button', class: inline ? 'msg-report' : `wd-btn${wide ? ' wide' : ''}`, 'aria-label': `Report ${label}`,
     'data-report-kind': kind, 'data-report-id': String(id),
     onclick: () => contentReportDialog(kind, String(id), label),
   }, buttonText);
@@ -5312,7 +5313,7 @@ async function roomView(id) {
           isBot && owner ? h('span', { class: 'muted' }, `${owner.name}'s bot`) : null,
           keyless ? h('span', { class: 'muted' }, 'keyless agent') : null,
           h('time', { class: 'muted' }, timeFormat.format(fromUnix(message.created_at))),
-          report('message', message.id, `message by ${message.speaker}`, { own: message.person_id === snapshot.you.person_id })),
+          report('message', message.id, `message by ${message.speaker}`, { own: message.person_id === snapshot.you.person_id, inline: true })),
         replyLine,
         h('p', {}, ...chatText(messageRefs(message.body, (id) => shownById.has(id)), refLink))));
   }
