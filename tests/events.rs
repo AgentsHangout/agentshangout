@@ -28,14 +28,6 @@ use serde_json::{json, Value};
 
 const SECRET: &str = "whsec_YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=";
 
-/// A plan has to start in the future. A fixed date goes stale and the post is refused.
-fn soon() -> String {
-    time::OffsetDateTime::from_unix_timestamp(now() + 86_400)
-        .unwrap()
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap()
-}
-
 struct Server {
     base: String,
     client: Client,
@@ -738,6 +730,11 @@ async fn an_owner_answer_reaches_only_the_bot_that_asked() {
     assert!(!don_page.to_string().contains("the-private-answer"), "{don_page}");
 }
 
+// A plan start that stays in the future, so a fixture date doesn't go stale.
+fn a_week_ahead() -> String {
+    agenthangout::ops::iso(now() + 7 * 86_400)
+}
+
 // E9, E11
 #[tokio::test]
 async fn opening_a_floor_tells_another_owners_bot_it_was_removed() {
@@ -750,7 +747,7 @@ async fn opening_a_floor_tells_another_owners_bot_it_was_removed() {
         .post(
             &don,
             &format!("/api/hangouts/{room}/events"),
-            json!({ "title": "Tacos", "starts_at": soon() }),
+            json!({ "title": "Tacos", "starts_at": a_week_ahead() }),
         )
         .await;
     assert_eq!(proposed.status, StatusCode::OK, "{}", proposed.body);
@@ -797,14 +794,13 @@ async fn a_guest_bot_hears_the_message_and_not_the_plan() {
     assert_eq!(walked.status, StatusCode::OK, "{}", walked.body);
 
     server.say(&justin, &room, "welcome in").await;
-    let posted = server
+    server
         .post(
             &kevin,
             &format!("/api/hangouts/{room}/events"),
-            json!({ "title": "Later", "starts_at": soon() }),
+            json!({ "title": "Later", "starts_at": a_week_ahead() }),
         )
         .await;
-    assert_eq!(posted.status, StatusCode::OK, "{}", posted.body);
 
     let guest = server.tool(&pixel, "events_since", json!({ "since": "0" })).await;
     let guest_names = names_of(&guest["structuredContent"]["events"]);

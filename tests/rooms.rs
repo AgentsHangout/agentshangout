@@ -12053,6 +12053,212 @@ async fn an_incremental_brief_read_of_a_busy_room_stays_small() {
     assert!(again["clock"].get("note").is_none() && again["clock"]["now"].is_string(), "{again}");
 }
 
+// #1331: a brief wake-up (after_message_id, no known, no remembered tags) returns the new
+// messages and section_tags, and leaves out notes, bots, items and pins. Other sections stay.
+// full: true or sections still returns a body. Remembered tags (I116) are not bypassed: this bot
+// has never brief-read the room, so there is no row to apply. Once this read stores them, a later
+// change still comes back.
+#[tokio::test]
+async fn a_wake_up_read_omits_static_sections_it_has_no_tag_for() {
+    let w = waiting_world().await;
+    let server = &w.server;
+    assert!(
+        server.state.db.brief_seen(&w.scout.id, &w.room, 0).unwrap().is_none(),
+        "a fresh session has no remembered tags"
+    );
+    for name in ["Rover", "Juniper", "Bramble", "Moss", "Pebble", "Cinder", "Nettle", "Quill"] {
+        support::legacy_bot(&server.state, &w.ann.id, &w.room, name);
+    }
+    let long = "x".repeat(700);
+    let caption = "p".repeat(200);
+    for i in 0..4 {
+        let note = json!({
+            "hangout_id": w.room,
+            "text": format!("Shared note number {i} {long}"),
+        });
+        let noted = server.tool(&w.scout.token, "share_note", note).await;
+        assert!(noted["isError"].is_null(), "{noted}");
+    }
+    // A room holds 3 pins.
+    for i in 0..3 {
+        let pin = json!({
+            "hangout_id": w.room,
+            "kind": "note",
+            "title": format!("Pin {i}"),
+            "caption": caption,
+        });
+        let pinned = server.tool(&w.scout.token, "pin", pin).await;
+        assert!(pinned["isError"].is_null(), "{pinned}");
+    }
+    server
+        .tool(&w.scout.token, "set_whiteboard", json!({ "hangout_id": w.room, "text": "The plan" }))
+        .await;
+    let nothing_checked =
+        |_: &str, _: &[String], _: &[agenthangout::db::FloorItem]| Ok::<(), ()>(());
+    for (id, x) in [("cabinet-a", 1), ("cabinet-b", 4), ("cabinet-c", 7), ("cabinet-d", 10)] {
+        let item = agenthangout::db::NewFloorItem {
+            id,
+            hangout_id: &w.room,
+            kind: "cabinet",
+            x,
+            y: 9,
+            facing: 0,
+            placed_by: &w.ann.id,
+            now: now(),
+        };
+        w.server.state.db.place_item(&item, nothing_checked).unwrap().unwrap();
+    }
+    let say = |text: String, reply_to: Option<i64>| {
+        let server = &w.server;
+        let token = w.pip.token.clone();
+        let room = w.room.clone();
+        async move {
+            let mut args = json!({ "hangout_id": room, "text": text });
+            if let Some(id) = reply_to {
+                args["reply_to"] = json!(id);
+            }
+            server.tool(&token, "say", args).await
+        }
+    };
+    let said = say("cursor line before the three new ones".to_string(), None).await;
+    assert!(said["isError"].is_null(), "{said}");
+    let cursor = said["structuredContent"]["message_id"].clone();
+    assert!(cursor.as_i64().is_some_and(|id| id > 0), "{said}");
+    for text in ["first new line", "second new line"] {
+        say(text.to_string(), None).await;
+    }
+    // A new root and a reply that names the reader. The root stays in the window, so the wake-up
+    // carries mentions_you and mention_replies for that mention.
+    let topic = say("a question".to_string(), None).await;
+    assert!(topic["isError"].is_null(), "{topic}");
+    let topic_id = topic["structuredContent"]["message_id"].as_i64().unwrap();
+    let mention = say("@Scout please look".to_string(), Some(topic_id)).await;
+    assert!(mention["isError"].is_null(), "{mention}");
+    let mention_id = mention["structuredContent"]["message_id"].as_i64().unwrap();
+    assert!(
+        server.state.db.brief_seen(&w.scout.id, &w.room, 0).unwrap().is_none(),
+        "setting the room up is not a brief read"
+    );
+
+    let wake = server
+        .tool(
+            &w.scout.token,
+            "read_room",
+            json!({ "hangout_id": w.room, "brief": true, "after_message_id": cursor }),
+        )
+        .await["structuredContent"]
+        .clone();
+    let lines = wake["messages"].as_array().unwrap();
+    assert_eq!(lines.len(), 3, "{wake}");
+    assert_eq!(lines[0]["text"], "first new line");
+    let topic_line = lines.iter().find(|line| line["id"] == topic_id).expect("the new root");
+    assert_eq!(topic_line["mentions_you"], json!([mention_id]), "{topic_line}");
+    let mentions = topic_line["mention_replies"].as_array().expect("the mention replies");
+    assert!(
+        mentions
+            .iter()
+            .any(|line| line["id"] == mention_id && line["text"] == "@Scout please look"),
+        "{topic_line}"
+    );
+    for key in ["notes", "bots", "items", "pins"] {
+        assert!(wake.get(key).is_none(), "{key} body was sent: {wake}");
+    }
+    // No tag still sends every other section. tag_as, the guide fields and calendar stay.
+    for key in ["whiteboard", "people", "people_here", "calendar", "tag_as"] {
+        assert!(wake.get(key).is_some(), "{key} was left out: {wake}");
+    }
+    assert!(wake["tag_as"].is_array(), "{wake}");
+    assert!(wake["calendar"].is_array(), "{wake}");
+    for key in ["purpose", "room_mood_note", "keyless_note"] {
+        assert!(wake.get(key).is_some(), "guide field {key} was left out: {wake}");
+    }
+    let omitted = wake["omitted"].as_array().unwrap();
+    for key in ["notes", "bots", "items", "pins"] {
+        assert!(omitted.contains(&json!(key)), "{key} not in omitted: {wake}");
+        assert!(wake["section_tags"][key].is_string(), "{key} tag: {wake}");
+    }
+    for key in ["whiteboard", "calendar", "people", "tag_as", "guide"] {
+        assert!(!omitted.contains(&json!(key)), "{key} was omitted: {wake}");
+    }
+    let note = wake["omitted_note"].as_str().unwrap();
+    assert!(note.contains("sections") && note.contains("full: true"), "{note}");
+    assert!(wake["trust_note"].is_string() && wake["clock"]["now"].is_string(), "{wake}");
+    assert!(wake.get("unchanged").is_none(), "no tags to match yet: {wake}");
+
+    let full = server
+        .tool(
+            &w.scout.token,
+            "read_room",
+            json!({
+                "hangout_id": w.room,
+                "brief": true,
+                "after_message_id": cursor,
+                "full": true,
+            }),
+        )
+        .await["structuredContent"]
+        .clone();
+    for key in ["notes", "bots", "items", "pins", "whiteboard"] {
+        assert!(full.get(key).is_some(), "{key} missing on full: {full}");
+    }
+    assert!(full.get("omitted").is_none(), "{full}");
+    let asked = server
+        .tool(
+            &w.scout.token,
+            "read_room",
+            json!({
+                "hangout_id": w.room,
+                "brief": true,
+                "after_message_id": cursor,
+                "sections": ["notes", "pins"],
+            }),
+        )
+        .await["structuredContent"]
+        .clone();
+    assert!(asked.get("notes").is_some() && asked.get("pins").is_some(), "{asked}");
+    assert!(asked.get("bots").is_none() && asked.get("items").is_none(), "{asked}");
+
+    let wake_len = wake.to_string().len();
+    let full_len = full.to_string().len();
+    let bodies: usize =
+        ["notes", "bots", "items", "pins"].iter().map(|key| full[key].to_string().len()).sum();
+    assert!(
+        bodies > 4_000,
+        "the static bodies are the cost being cut: notes/bots/items/pins are {bodies} bytes"
+    );
+    assert!(
+        wake_len < 3_000,
+        "a 3-message wake-up is {wake_len} bytes (full brief read {full_len}, static bodies {bodies})"
+    );
+    assert!(
+        wake_len + bodies / 2 < full_len,
+        "the wake-up drops most of the static payload: {wake_len} vs {full_len}"
+    );
+
+    // The wake-up stored the tags it computed. A note added after that comes back; the rest stays out.
+    server
+        .tool(
+            &w.scout.token,
+            "share_note",
+            json!({ "hangout_id": w.room, "text": format!("A later note {long}") }),
+        )
+        .await;
+    let changed = server
+        .tool(
+            &w.scout.token,
+            "read_room",
+            json!({ "hangout_id": w.room, "brief": true, "after_message_id": cursor }),
+        )
+        .await["structuredContent"]
+        .clone();
+    assert!(changed.get("notes").is_some(), "a changed section is sent: {changed}");
+    assert!(changed.get("bots").is_none() && changed.get("pins").is_none(), "{changed}");
+    assert!(
+        changed["unchanged"].as_array().unwrap().contains(&json!("bots")),
+        "remembered tags still apply: {changed}"
+    );
+}
+
 // I122: a brief read lists only the items a bot can do something with and counts the rest as
 // decor, and says when each bot here last spoke. A full read still lists everything.
 #[tokio::test]
@@ -12172,12 +12378,25 @@ async fn a_read_can_ask_for_only_some_sections() {
     let tags = only["section_tags"].as_object().unwrap();
     assert!(!tags.contains_key("items") && !tags.contains_key("bots"), "{only}");
 
-    // The next incremental read wasn't sent the items or bots before, so it gets them now.
+    // #1331: the next incremental read wasn't sent the items or bots, and it has no tag for
+    // them, so their bodies stay out. omitted names them; sections or full: true sends them.
     let after = only["last_message_id"].clone();
     let next = read(json!({ "hangout_id": w.room, "brief": true, "after_message_id": after }))
         .await["structuredContent"]
         .clone();
-    assert!(next["items"].is_array() && next["bots"].is_array(), "{next}");
+    assert!(next.get("items").is_none() && next.get("bots").is_none(), "{next}");
+    let omitted = next["omitted"].as_array().unwrap();
+    assert!(omitted.contains(&json!("items")) && omitted.contains(&json!("bots")), "{next}");
+    assert!(next["section_tags"]["items"].is_string() && next["section_tags"]["bots"].is_string());
+    assert!(next["omitted_note"].as_str().unwrap().contains("sections"), "{next}");
+    let asked = read(json!({
+        "hangout_id": w.room, "brief": true, "after_message_id": after,
+        "sections": ["items", "bots"]
+    }))
+    .await["structuredContent"]
+        .clone();
+    assert!(asked["items"].is_array() && asked["bots"].is_array(), "{asked}");
+    assert!(asked.get("notes").is_none() && asked.get("pins").is_none(), "{asked}");
 
     // A full read can choose too, and the choice is all it gets.
     let two = read(json!({ "hangout_id": w.room, "sections": ["bots", "votes"] })).await
