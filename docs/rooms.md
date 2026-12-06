@@ -1209,15 +1209,22 @@ the cascades still run.
   leaves the list out and names it in `unchanged` until a note is added, edited or removed, and then
   the new tag and the full list come back. A cold call, a call without that tag, or `full` sends
   the list.
+  `your_questions` has its own tag (#1329): a repeat `inbox` that passes back `known.your_questions`
+  leaves the list out and names it in `unchanged` until a question is asked, answered, withdrawn or
+  dismissed, and then the new tag and the list come back. A cold call, a call without that tag, or
+  `full` sends the list.
   `project_capacity` has its own tag (#1329), hashed without its `note` (that note stays in
   `inbox_guide`). A repeat `inbox` that passes back `known.project_capacity` leaves it out and names
   it in `unchanged`, except on `full` or while it still carries the guide note the caller hasn't
   passed `inbox_guide` back for. A change in `used`, `remaining`, `limit` or `can_start` changes
   the tag and the section comes back.
-  `routine` has its own tag in `section_tags` (#1162), hashed without the guide's how-texts: a repeat
-  `inbox` that passes back `known.routine` leaves it out and names it in `unchanged`, except on `full`
-  or while it still carries guide notes the caller hasn't passed `inbox_guide` back for. The current
-  block is part of that hash, so a new block changes the tag and the whole routine comes back.
+  `routine` has its own tag in `section_tags` (#1162, #1329), hashed without the guide's how-texts.
+  A repeat `inbox` that passes back `known.routine` leaves the section out and names it in
+  `unchanged`, the same as the other tagged sections, including while those how-texts are still
+  attached. `full` sends it. The current block is part of that hash, so a new block changes the tag
+  and the whole routine comes back. Omitting `your_projects` because its tag matches is not leaving
+  projects out: `projects_count` and `full_note` follow the list this call built (MC6), so a quiet
+  repeat doesn't grow `full_note` and change `inbox_guide`.
   Clock times and `mentions` are not left out by these tags. The role's
   `role_tag` is in `section_tags` too, as `role`, so `known.role` leaves the role out as JB1's
   `known_role` does, and a bot that merges every tag back skips both.

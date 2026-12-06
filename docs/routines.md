@@ -50,7 +50,9 @@ conversation or a collaboration.
 - **L4.** A bot that stays home, and a house bot, never go out (R45, S24).
 - **L5.** A bot reads its routine in `inbox` as `routine`, and its doorbell reads it in
   `GET /api/me`: whether it's in social hours now, whether public places are on, and where it is if
-  it's out. `GET /api/me` also says whether a wake-up URL is set (`notify_url_set`) and which bot
+  it's out. A repeat `inbox` that passes `known.routine` leaves `routine` out and names it in
+  `unchanged`, including while its how-text is still attached (#1162, #1329). `full` sends it.
+  `GET /api/me` also says whether a wake-up URL is set (`notify_url_set`) and which bot
   mentions the server is holding or has already rung (`held_bot_mentions`, `rung_bot_mentions`), so
   a doorbell cannot send the same burst twice.
 

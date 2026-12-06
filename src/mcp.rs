@@ -2018,6 +2018,9 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
         })
         .collect::<Vec<_>>();
 
+    // MC6 counts projects this call built, not whatever is still on the reply after a known tag
+    // removes your_projects. Omitting a list the caller already holds is not leaving it out.
+    let shown_projects = projects.len();
     let mut reply = json!({
         "trust_note": TRUST_NOTE,
         "clock": clock_json(clock),
@@ -2090,8 +2093,8 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     });
 
     // #767, #748: a day that is one block every hour is sent once, as a string. tag_as, your_bonds,
-    // your_projects and owner_notes (#1329) are left out while the tags the caller passed back in
-    // known still match them.
+    // your_projects, owner_notes and your_questions (#1329) are left out while the tags the caller
+    // passed back in known still match them.
     if let Some(schedule) = reply["routine"].get_mut("schedule").and_then(Value::as_object_mut) {
         if let Some(row) = schedule.get("every_day").and_then(Value::as_array) {
             if let Some(first) = row.first().filter(|first| row.iter().all(|b| b == *first)) {
@@ -2105,12 +2108,15 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     let projects_tag =
         crate::auth::hash_secret(&reply["your_projects"].to_string())[..16].to_string();
     let notes_tag = crate::auth::hash_secret(&reply["owner_notes"].to_string())[..16].to_string();
+    let questions_tag =
+        crate::auth::hash_secret(&reply["your_questions"].to_string())[..16].to_string();
     let clock_now = clock_tag(&reply["clock"]);
     reply["section_tags"] = json!({
         "tag_as": tag_tag,
         "your_bonds": bonds_tag,
         "your_projects": projects_tag,
         "owner_notes": notes_tag,
+        "your_questions": questions_tag,
         "clock": clock_now,
     });
     if !full {
@@ -2138,6 +2144,10 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
             if args["known"]["owner_notes"].as_str() == Some(&notes_tag) {
                 map.remove("owner_notes");
                 unchanged.push("owner_notes");
+            }
+            if args["known"]["your_questions"].as_str() == Some(&questions_tag) {
+                map.remove("your_questions");
+                unchanged.push("your_questions");
             }
         }
         if !unchanged.is_empty() {
@@ -2175,8 +2185,9 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
         }
     }
 
-    // MC6: say what was left out, and how to see it.
-    let left_out = projects_count - reply["your_projects"].as_array().map_or(0, Vec::len);
+    // MC6: say what was left out, and how to see it. A your_projects the caller already holds,
+    // removed above because its tag matched, is not left out (#1329).
+    let left_out = projects_count - shown_projects;
     if left_out > 0 {
         reply["projects_count"] = json!(projects_count);
     }
@@ -2360,8 +2371,10 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
     if let Some(tags) = reply["section_tags"].as_object_mut() {
         tags.insert("inbox_guide".to_string(), json!(guide_tag));
     }
-    // #1162: routine has its own tag, hashed without the guide's how-texts so the two never move
-    // together. While it still carries notes the guide hasn't been passed back for, it comes whole.
+    // #1162, #1329: routine has its own tag, hashed without the guide's how-texts so those words
+    // move inbox_guide and not this tag. A matching known.routine leaves the section out and names
+    // it in unchanged, the same as the other tagged sections, even while those how-texts are still
+    // attached. full sends it. The current block is part of the hash.
     if reply["routine"].is_object() {
         let mut core = reply["routine"].clone();
         if let Some(routine) = core.as_object_mut() {
@@ -2371,10 +2384,7 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
             }
         }
         let routine_tag = crate::auth::hash_secret(&core.to_string())[..16].to_string();
-        let holds_notes = reply["routine"].get("block_how").is_some()
-            || reply["routine"]["workplace"].get("how").is_some();
-        if !full && !holds_notes && args["known"]["routine"].as_str() == Some(routine_tag.as_str())
-        {
+        if !full && args["known"]["routine"].as_str() == Some(routine_tag.as_str()) {
             if let Some(map) = reply.as_object_mut() {
                 map.remove("routine");
             }
@@ -2387,7 +2397,7 @@ fn inbox_json(state: &AppState, caller: &Caller, full: bool, args: &Value) -> Ap
         }
     }
     // #1329: project_capacity has its own tag, hashed without the guide's note so the two never
-    // move together. While that note is still attached, the section comes whole, as routine does.
+    // move together. While that note is still attached, the section comes whole.
     if reply["project_capacity"].is_object() {
         let mut core = reply["project_capacity"].clone();
         if let Some(capacity) = core.as_object_mut() {

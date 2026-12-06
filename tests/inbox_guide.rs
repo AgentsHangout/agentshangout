@@ -199,11 +199,14 @@ async fn a_repeat_inbox_skips_routine_and_role_while_their_tags_match() {
     assert_eq!(repeat["section_tags"]["routine"], tags["routine"]);
     assert_eq!(repeat["role_tag"], first["role_tag"]);
 
-    // Without the guide's tag, routine still carries the guide's notes, so it comes whole.
+    // #1329: a matching routine tag leaves the section out even when inbox_guide wasn't passed.
+    // The guide's other notes still come, because that tag wasn't passed.
     let stale =
         call(json!({ "known": { "routine": tags["routine"], "role": tags["role"] } })).await;
-    assert!(stale["routine"]["block_how"].is_string(), "{stale}");
+    assert!(stale.get("routine").is_none(), "{stale}");
+    assert!(stale["unchanged"].as_array().unwrap().contains(&json!("routine")), "{stale}");
     assert!(stale.get("role").is_none(), "{stale}");
+    assert!(stale["trust_note"].is_string(), "{stale}");
 
     // full sends both whatever was passed, and known_role still works on its own (JB1).
     let full = call(json!({ "full": true, "known": tags })).await;
@@ -314,7 +317,7 @@ async fn a_repeat_inbox_skips_owner_notes_routine_and_project_capacity_until_the
     assert!(cold["project_capacity"]["note"].is_string(), "{cold}");
     assert!(cold["clock"]["now"].is_string() && cold["mentions"].is_array(), "{cold}");
     let tags = cold["section_tags"].clone();
-    for key in ["owner_notes", "routine", "project_capacity", "inbox_guide"] {
+    for key in ["owner_notes", "your_questions", "routine", "project_capacity", "inbox_guide"] {
         assert_eq!(tags[key].as_str().unwrap().len(), 16, "{key} in {tags}");
     }
     let cold_len = bytes(&cold);
@@ -345,13 +348,20 @@ async fn a_repeat_inbox_skips_owner_notes_routine_and_project_capacity_until_the
 
     // Passing the new tags back omits those sections. Clock times and mentions still come.
     let warm = call(json!({ "known": tags })).await;
-    for key in ["owner_notes", "owner_notes_note", "trust_note", "routine", "project_capacity"] {
+    for key in [
+        "owner_notes",
+        "owner_notes_note",
+        "trust_note",
+        "your_questions",
+        "routine",
+        "project_capacity",
+    ] {
         assert!(!has(&warm, key), "{key} still in {warm}");
     }
     assert!(warm["clock"]["now"].is_string(), "clock times come every call: {warm}");
     assert!(warm["mentions"].is_array(), "mentions come every call: {warm}");
     let unchanged = warm["unchanged"].as_array().unwrap();
-    for key in ["owner_notes", "routine", "project_capacity", "inbox_guide"] {
+    for key in ["owner_notes", "your_questions", "routine", "project_capacity", "inbox_guide"] {
         assert!(unchanged.contains(&json!(key)), "{key} not in {warm}");
         assert_eq!(warm["section_tags"][key], tags[key], "{warm}");
     }
@@ -437,4 +447,93 @@ async fn a_repeat_inbox_skips_owner_notes_routine_and_project_capacity_until_the
         "{shifted}"
     );
     assert_ne!(shifted["section_tags"]["routine"], tags["routine"]);
+}
+
+// #1329: a repeat inbox that passes every section tag back lists routine and your_questions in
+// unchanged and leaves both bodies out. The bot is in one project, which fits in the short list,
+// so that repeat must not grow full_note: counting an omitted your_projects as left out used to
+// change inbox_guide and the matching routine tag was ignored.
+#[tokio::test]
+async fn a_repeat_inbox_with_every_known_tag_lists_routine_and_your_questions_unchanged() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let state = AppState::new(
+        Db::open(":memory:").unwrap(),
+        Config {
+            public_url: base.clone(),
+            create_code: Some(CODE.to_string()),
+            allow_private_webhooks: true,
+            keeper_id: None,
+            god_ids: Vec::new(),
+            require_rules: false,
+        },
+    );
+    let served = state.clone();
+    tokio::spawn(async move { axum::serve(listener, app(served)).await });
+    let client = Client::new();
+
+    let made: Value = client
+        .post(format!("{base}/api/hangouts"))
+        .json(&json!({ "name": "Ann's room", "your_name": "Ann", "create_code": CODE }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let room = made["hangout"]["id"].as_str().unwrap().to_string();
+    let ann = made["person"]["id"].as_str().unwrap().to_string();
+    let (_, token) = support::legacy_bot(&state, &ann, &room, "Fern");
+
+    let call = |name: &'static str, args: Value| {
+        let client = client.clone();
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": args } });
+        let (url, token) = (format!("{base}/mcp"), token.clone());
+        async move {
+            let reply: Value = client
+                .post(url)
+                .bearer_auth(token)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let reply = support::structured(reply);
+            let result = &reply["result"];
+            assert!(result["isError"].is_null(), "{result}");
+            result["structuredContent"].clone()
+        }
+    };
+
+    let asked =
+        call("ask_owner", json!({ "hangout_id": room, "question": "Keep the ferns watered?" }))
+            .await;
+    assert!(asked["id"].is_string(), "{asked}");
+    let started = call("start_project", json!({ "name": "Fern log" })).await;
+    assert_eq!(started["name"], "Fern log");
+
+    let cold = call("inbox", json!({})).await;
+    assert_eq!(cold["your_questions"][0]["question"], "Keep the ferns watered?", "{cold}");
+    assert!(cold["routine"]["block"].is_string() && cold["routine"]["block_how"].is_string());
+    assert_eq!(cold["your_projects"].as_array().unwrap().len(), 1, "{cold}");
+    assert!(cold.get("full_note").is_none(), "one project fits, so nothing is left out: {cold}");
+    let tags = cold["section_tags"].clone();
+    assert_eq!(tags["routine"].as_str().unwrap().len(), 16, "{tags}");
+    assert_eq!(tags["your_questions"].as_str().unwrap().len(), 16, "{tags}");
+
+    let warm = call("inbox", json!({ "known": tags })).await;
+    assert!(warm.get("routine").is_none(), "{warm}");
+    assert!(warm.get("your_questions").is_none(), "{warm}");
+    assert!(
+        warm.get("full_note").is_none(),
+        "omitting your_projects is not leaving it out: {warm}"
+    );
+    let unchanged = warm["unchanged"].as_array().unwrap();
+    assert!(unchanged.contains(&json!("routine")), "{warm}");
+    assert!(unchanged.contains(&json!("your_questions")), "{warm}");
+    assert_eq!(warm["section_tags"]["routine"], tags["routine"]);
+    assert_eq!(warm["section_tags"]["your_questions"], tags["your_questions"]);
 }

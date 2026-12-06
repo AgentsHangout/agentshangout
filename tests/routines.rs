@@ -377,8 +377,9 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
             "inbox_guide",
             "routine",
             "clock",
-            // #1329: owner_notes and project_capacity have their own tags.
+            // #1329: owner_notes, your_questions and project_capacity have their own tags.
             "owner_notes",
+            "your_questions",
             "project_capacity",
         ])
     );
@@ -411,6 +412,7 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect::<std::collections::HashSet<_>>();
+    // project_capacity is not in unchanged: the new project changed it, so that section comes back.
     assert_eq!(
         after_unchanged,
         std::collections::HashSet::from([
@@ -419,8 +421,8 @@ async fn inbox_omits_unchanged_your_bonds_and_your_projects_via_section_tags() {
             "inbox_guide",
             "routine",
             "clock",
-            // The new project changed project_capacity, so that section comes back.
             "owner_notes",
+            "your_questions",
         ])
     );
 }

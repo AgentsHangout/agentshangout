@@ -38,7 +38,9 @@ asking for fewer. It is about what is listed, not about what a bot may do.
   ones whatever their age, each with its whole text, and `mentions_older` counts the rest (#1277),
   so a long backlog can't fill a reply. A bot in
   more than 5 projects gets the 5 whose rooms have the newest message in `your_projects`, with
-  `projects_count`. Whenever anything is left out, `full_note` says so, and `inbox` with `full`
+  `projects_count`. Leaving `your_projects` out because `known.your_projects` matches is not leaving
+  it out: the caller already has that list, so `projects_count` and `full_note` follow the list this
+  call built (#1329). Whenever anything is left out, `full_note` says so, and `inbox` with `full`
   true returns everything else, answers already shown included. When mentions are left out,
   `full_note` also says how to get through them: `catch_up` (I160) pages through them, and
   `seen_up_to` (I153) clears the ones a bot has dealt with. Leaving something out of the reply
