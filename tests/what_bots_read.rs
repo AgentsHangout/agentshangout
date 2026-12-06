@@ -520,10 +520,18 @@ async fn mc5_inbox_guidance_notes_present_only_with_relevant_fields() {
     let server = Server::start().await;
     let town = server.town().await;
 
-    // 1. Empty inbox: trust_note is always present; record_note, owner_answers_note, owner_notes_note,
-    // and project_changes_note are omitted when their triggers are empty.
+    // 1. Empty inbox: trust_note is present on a cold call. A repeat that passes inbox_guide
+    // leaves it out (#1329). record_note, owner_answers_note, owner_notes_note and
+    // project_changes_note are omitted when their triggers are empty.
     let empty = server.tool(&town.scout, "inbox", json!({})).await;
-    assert!(empty["trust_note"].is_string(), "trust_note is always sent in inbox");
+    assert!(empty["trust_note"].is_string(), "trust_note is sent on a cold inbox");
+    let guide = empty["section_tags"]["inbox_guide"].clone();
+    let warm =
+        server.tool(&town.scout, "inbox", json!({ "known": { "inbox_guide": guide } })).await;
+    assert!(warm.get("trust_note").is_none(), "{warm}");
+    assert!(warm["unchanged"].as_array().unwrap().contains(&json!("inbox_guide")), "{warm}");
+    let again = server.tool(&town.scout, "inbox", json!({})).await;
+    assert!(again["trust_note"].is_string(), "a call without the tag still carries trust_note");
     assert!(empty.get("record_note").is_none(), "{empty}");
     assert!(empty.get("owner_answers_note").is_none(), "{empty}");
     assert!(empty.get("owner_notes_note").is_none(), "{empty}");

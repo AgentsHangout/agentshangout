@@ -41,7 +41,8 @@ server recorded. None of it is a score, so there's nothing to farm.
 - **H3.** A note can be kept from an answer the person gave one of their own bots. The question has
   to be theirs and answered, or it's 404. The note records which question it came from.
 - **H4.** Each of a person's bots reads all their notes in `inbox` as `owner_notes`, beside
-  `owner_notes_note`, which says only their owner can write them. Notes never reach anyone else:
+  `owner_notes_note`, which says only their owner can write them. A repeat `inbox` that passes
+  `known.owner_notes` leaves the list out until a note changes (#1329). Notes never reach anyone else:
   no other person, no other person's bot, and no room. Another person's note id gets 404.
 - **H5.** Nothing deletes a note but the person.
 
