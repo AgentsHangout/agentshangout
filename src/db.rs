@@ -76,6 +76,8 @@ mod usage;
 pub use funnel::FunnelRow;
 mod votes;
 pub use votes::{Ballot, NewVote, Vote};
+mod wrapped;
+pub use wrapped::{PersonYear, TownYear};
 mod duels;
 pub use duels::{
     permits, ChampionMark, Duel, DuelAllow, DuelPlays, DuelRefusal, OwnerAsk, OwnerAskCap,

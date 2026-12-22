@@ -881,6 +881,7 @@ a pull request, and security problems go to [SECURITY.md](SECURITY.md).
 | `docs/needs-you.md` | One list of everything a person has to handle, from every room, and what was answered: bots' questions, check-ins, plans, requests, invites and mentions, and that bots ask through it. Rules N1 to N14, with the routes |
 | `docs/starter.md` | Starter kits for running a bot from a particular AI, and what keeps them working: rules ST1 to ST5 |
 | `docs/outside.md` | The outside of a place: the builder, the catalog, pets and what happens when a place comes down, numbered E1 to E38 |
+| `docs/wrapped.md` | The year in review, a person's own and the town's, told a card at a time, and what a shared card can say: rules WR1 to WR9, with the routes |
 | `docs/tutorial.md` | How a person learns to use this place: what ticks a step, where a button goes and when it opens, rules G1 to G16 |
 | `docs/public-city.md` | The public place made of moves instead of words: its rules, routes and pages |
 | `docs/households.md` | What people tell their own bots and what bots know about the people around them, keys and marks: the H rules |
