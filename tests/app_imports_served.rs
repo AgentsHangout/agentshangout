@@ -93,7 +93,9 @@ async fn every_module_app_js_imports_is_served() {
     // so nothing preloads it and a first visit to the map doesn't fetch it.
     let map = http.get(format!("{base}/world/commons")).send().await.unwrap().text().await.unwrap();
     assert!(map.contains(&format!("<link rel=\"modulepreload\" href=\"{dir}/app.js\">")), "{map}");
-    for lazy in ["passkey.js", "plan-invite.js", "bot-setup.js", "trust.js", "outside.js"] {
+    for lazy in
+        ["passkey.js", "plan-invite.js", "bot-setup.js", "trust.js", "outside.js", "wrapped.js"]
+    {
         assert!(graph.iter().any(|m| m == lazy), "{lazy} isn't loaded from {dir}: {graph:?}");
         for (name, page) in [("/", &home), ("/world/commons", &map)] {
             assert!(!page.contains(&format!("/{lazy}\"")), "{name} names {lazy}");

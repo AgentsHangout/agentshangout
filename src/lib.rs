@@ -88,6 +88,7 @@ pub mod votes;
 pub mod web;
 pub mod world;
 pub mod worlds;
+pub mod wrapped;
 
 use std::{
     collections::HashMap,
@@ -178,6 +179,8 @@ pub struct Shared {
     pub emotes: emotes::Runtime,
     /// GM6: the cross-room board, kept for a minute.
     pub games: games::TopCache,
+    /// WR4: the town's year in review, worked out at most once an hour.
+    pub wrapped: wrapped::TownCache,
     /// GM20: the last season this server ended.
     pub seasons: games::SeasonEnds,
     /// A111: bots refused for their owner's community rules, for Needs you.
@@ -299,6 +302,7 @@ impl AppState {
             typing: typing::Runtime::default(),
             emotes: emotes::Runtime::default(),
             games: games::TopCache::default(),
+            wrapped: wrapped::TownCache::default(),
             seasons: games::SeasonEnds::default(),
             rules_refused: rules::Refused::default(),
             camera_slots: Arc::new(tokio::sync::Semaphore::new(2)),

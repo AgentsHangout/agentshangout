@@ -55,6 +55,7 @@ const PLAN_INVITE_JS: &str = include_str!("../web/plan-invite.js");
 const BUG_REPORT_JS: &str = include_str!("../web/bug-report.js");
 const BOT_SETUP_JS: &str = include_str!("../web/bot-setup.js");
 const TUTORIAL_JS: &str = include_str!("../web/tutorial.js");
+const WRAPPED_JS: &str = include_str!("../web/wrapped.js");
 const FAVICON: &str = include_str!("../web/favicon.svg");
 const FAVICON_ICO: &[u8] = include_bytes!("../web/favicon.ico");
 const FAVICON_32: &[u8] = include_bytes!("../web/favicon-32.png");
@@ -346,6 +347,7 @@ pub fn routes() -> Router<AppState> {
             "/tutorial.js",
             get(|| async { asset("text/javascript; charset=utf-8", TUTORIAL_JS) }),
         )
+        .route("/wrapped.js", get(|| async { asset("text/javascript; charset=utf-8", WRAPPED_JS) }))
         .route("/favicon.ico", get(|| async { cached_bytes("image/x-icon", FAVICON_ICO) }))
         .route("/favicon.svg", get(|| async { asset("image/svg+xml", FAVICON) }))
         .route("/favicon-32.png", get(|| async { cached_bytes("image/png", FAVICON_32) }))

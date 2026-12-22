@@ -16,6 +16,7 @@ const registerPasskey = async (options) => (await loadPasskey()).registerPasskey
 const signInWithPasskey = async () => (await loadPasskey()).signInWithPasskey();
 const planInviteView = async (code, ui) => (await import('./plan-invite.js')).planInviteView(code, ui);
 const botSetupView = async (id, ui) => (await import('./bot-setup.js')).botSetupView(id, ui);
+const wrappedView = async (ui, body, options) => (await import('./wrapped.js')).wrappedView(ui, body, options);
 
 // The first call fetches the module and later ones get the same one. After a failed fetch, the next
 // call tries again.
@@ -242,6 +243,78 @@ function modal(title, ...content) {
   dialog.showModal();
   dialog.querySelector('input:not([readonly]), select')?.focus();
   return dialog;
+}
+
+// WR1: the year Wrapped is about, or null when it's shut. The server decides with the same days.
+function wrappedYear(at = new Date()) {
+  const month = at.getUTCMonth();
+  const day = at.getUTCDate();
+  if (month === 11 && day >= 15) return at.getUTCFullYear();
+  return month === 0 && day < 15 ? at.getUTCFullYear() - 1 : null;
+}
+
+// WR8: who has seen it in this browser, by person, and `town` for anyone who has seen the town's.
+const wrappedSeen = (who) => `wrapped-seen:${wrappedYear()}:${who}`;
+const wrappedPerson = (me) => (me?.kind === 'person' ? me.person_id : null);
+
+// WR8: `year` is the person's own if it's already been read, or false for the town's alone. `from`
+// is the button that opened it. `join` takes a visitor to making an account.
+function openWrapped(me, { year = Boolean(wrappedPerson(me)), from = null, join = null } = {}) {
+  try {
+    if (wrappedPerson(me)) localStorage.setItem(wrappedSeen(me.person_id), '1');
+    localStorage.setItem(wrappedSeen('town'), '1');
+  } catch { /* it can still be opened by hand */ }
+  const body = h('div', { class: 'wrapped', tabindex: -1 }, h('p', { class: 'wrapped-say', role: 'status' }, 'Loading...'));
+  const dialog = modal(`Wrapped ${wrappedYear() ?? ''}`.trim(), body);
+  // It opens out of the button, or out of the middle when it opens by itself.
+  const spot = from?.getBoundingClientRect();
+  if (spot) {
+    dialog.style.setProperty('--from-x', `${Math.round(spot.left + spot.width / 2)}px`);
+    dialog.style.setProperty('--from-y', `${Math.round(spot.top + spot.height / 2)}px`);
+  }
+  dialog.classList.add('wrapped-dialog');
+  body.focus();
+  wrappedView({ h, api }, body, { mine: year, name: me?.name, join: me || !join ? null : () => { dialog.close(); join(); } }).catch(() => {
+    body.replaceChildren(h('p', { class: 'wrapped-say', role: 'alert' }, 'Wrapped didn\'t load. Check your connection, then open it again.'));
+  });
+}
+
+// WR8: a Wrapped button, only while it's open.
+function wrappedButton(me, className, join) {
+  if (wrappedYear() === null) return null;
+  return h('button', { type: 'button', class: className, onclick: (event) => openWrapped(me, { from: event.currentTarget, join }) }, `Wrapped ${wrappedYear()}`);
+}
+
+// WR8: opens it by itself over whatever is there, the first time someone comes while it's open.
+async function offerWrapped(me, join) {
+  if (wrappedYear() === null) return;
+  const person = wrappedPerson(me);
+  const seen = wrappedSeen(person ?? 'town');
+  let sawTown;
+  try {
+    if (localStorage.getItem(seen)) return;
+    sawTown = Boolean(localStorage.getItem(wrappedSeen('town')));
+    // Without storage it would come back on every page, so it waits in its button instead.
+    localStorage.setItem(`${seen}:try`, '1');
+    localStorage.removeItem(`${seen}:try`);
+  } catch {
+    return;
+  }
+  const at = location.pathname;
+  let year = false;
+  if (person) {
+    year = await api('/api/wrapped').catch(() => null);
+    if (!year) return;
+    if (!year.lines && !year.plans && !year.games && !year.merged_prs) {
+      // Someone who saw the town's before they had an account has seen all there is for them.
+      if (sawTown) {
+        localStorage.setItem(seen, '1');
+        return;
+      }
+      year = false;
+    }
+  }
+  if (location.pathname === at && !document.querySelector('.wrapped-dialog')) openWrapped(me, { year, join });
 }
 
 // A110: the community rules in a dialog, with Accept and post and Not now. Resolves true once
@@ -7054,6 +7127,9 @@ async function roomView(id) {
     account.toggle,
     dresser.toggle,
     panels.toggle('more', 'More', { className: 'more' }));
+  // WR8: beside Get started, and in its place once that's done.
+  const wrappedBar = wrappedButton(me, 'wd-tbtn wrapped-toggle');
+  if (wrappedBar) guide.toggle.after(wrappedBar);
 
   panels.add('room', 'The room', {
     onOpen: () => {
@@ -7118,6 +7194,7 @@ async function roomView(id) {
     aboutMore,
     h('div', { class: 'game-more' }, ...[
       moreButton('tutorial', 'Get started', 'sec tutorial-more'),
+      wrappedButton(me, 'wd-btn wide wrapped-toggle'),
       ...coreMenuButtons({
         square: h('button', { type: 'button', class: 'wd-btn wide', onclick: () => go('/#square') }, 'Town square'),
         research: research ? moreButton('research', 'Research workroom', '') : null,
@@ -7159,6 +7236,7 @@ async function roomView(id) {
   loadMarks();
   if (beside.matches) panels.open('room');
   if (snapshot.owner_questions.length) panels.open('needs');
+  void offerWrapped(me);
   setTimeout(guide.arrive);
   // The window isn't on the page yet, so the log can't be scrolled until the next frame.
   requestAnimationFrame(() => {
@@ -11616,6 +11694,9 @@ async function worldView(id, { home = false } = {}) {
   const squareButton = h('button', { type: 'button', class: 'wd-tbtn', onclick: toSquare },
     h('span', { class: 'long' }, 'Town square'), h('span', { class: 'short', 'aria-hidden': 'true' }, 'Square'));
 
+  // WR8: where Join now! goes at the end of the town's Wrapped.
+  const toJoin = () => account.open('Make an account and you\'ll have a year of your own here.');
+
   // S68: what someone needs to get going goes first, and the bar ends in the same three as a room's.
   frame.actions.append(...[
     guide?.toggle,
@@ -11632,6 +11713,12 @@ async function worldView(id, { home = false } = {}) {
     me?.kind === 'person' ? dresser.toggle : null,
     panels.toggle('more', 'More', { className: 'more' }),
   ].filter(Boolean));
+  // WR8: beside Get started, and in its place once that's done. A phone has no title bar, so it floats on the map.
+  const wrappedBar = guide && wrappedButton(me, 'wd-tbtn wrapped-toggle', toJoin);
+  if (wrappedBar) {
+    guide.toggle.after(wrappedBar);
+    frame.root.append(wrappedButton(me, 'wd-tbtn wrapped-toggle wrapped-float', toJoin));
+  }
 
   // What a narrow screen's title bar has no room for, and everything else the map has (S68).
   // A row for a button in the bar has the same width class, so it shows only where the bar has
@@ -11640,6 +11727,7 @@ async function worldView(id, { home = false } = {}) {
     h('button', { type: 'button', class: `wd-btn wide ${className}`.trim(), onclick: () => panels.open(name) }, label);
   panels.add('more', 'More', {}, h('div', { class: 'game-more' }, ...[
     guide ? h('button', { type: 'button', class: 'wd-btn wide mid tutorial-more', onclick: () => panels.open('tutorial') }, 'Get started') : null,
+    guide ? wrappedButton(me, 'wd-btn wide wrapped-toggle', toJoin) : null,
     ...coreMenuButtons({
       square: h('button', { type: 'button', class: 'wd-btn wide', onclick: toSquare }, 'Town square'),
       research: research ? moreRow('research', 'Research labs') : null,
@@ -12517,6 +12605,7 @@ async function worldView(id, { home = false } = {}) {
   if (location.hash === '#friends' && me?.kind === 'person') panels.open('friends');
   // After the page has this window, so the map has a size to go to a tile in.
   if (guide) setTimeout(guide.arrive);
+  if (!frozen) void offerWrapped(me, toJoin);
   document.documentElement.classList.add('in-game');
   leaveRoom = () => {
     panels.destroy();

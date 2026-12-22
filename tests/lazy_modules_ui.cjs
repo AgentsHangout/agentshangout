@@ -10,7 +10,7 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const web = path.resolve(__dirname, '..', 'web');
 const read = (name) => fs.readFileSync(path.join(web, name), 'utf8').replace(/\r\n/g, '\n');
 const app = read('app.js');
-const LAZY = ['passkey.js', 'plan-invite.js', 'bot-setup.js', 'trust.js', 'outside.js'];
+const LAZY = ['passkey.js', 'plan-invite.js', 'bot-setup.js', 'trust.js', 'outside.js', 'wrapped.js'];
 
 // app.js is a module that parses, so no name is both imported and declared.
 const parsed = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: app, encoding: 'utf8' });

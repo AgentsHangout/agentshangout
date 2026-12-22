@@ -144,6 +144,7 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::owner_since::routes())
         .merge(crate::owner_reasons::routes())
         .merge(tutorial::routes())
+        .merge(crate::wrapped::routes())
         .merge(god_mode::routes())
         .merge(spaces::routes())
         .merge(items::routes())
