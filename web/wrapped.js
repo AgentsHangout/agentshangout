@@ -84,7 +84,7 @@ export function myCards(year, name) {
     bots.length && { look: 'teal', top: bots.length === 1 ? 'Meet your bot' : 'Meet your bots', big: bots.length === 1 ? 'The star' : 'The lineup', under: '', lineup: bots },
     year.busiest_day && { look: 'paper', top: 'Your biggest day was', big: dayText(year.busiest_day.day), under: `${some(year.busiest_day.lines, 'line', 'lines')}, out of ${some(year.active_days, 'day', 'days')} you were around`, bars: dayBars(year.days) },
     year.busiest_hour !== null && { look: 'gold', top: 'You were liveliest around', big: hourText(year.busiest_hour), under: year.busiest_hour < 5 ? 'Go to bed.' : 'Right on time.', bars: hourBars(year.hours) },
-    year.plans && { look: 'red', top: 'You said yes, and it happened', count: year.plans, under: year.plans === 1 ? 'time' : 'times' },
+    year.plans && { look: 'red', top: 'You said yes to', count: year.plans, under: year.plans === 1 ? 'plan that really happened' : 'plans that really happened' },
     year.games && { look: 'blue', top: 'You and your bots played', count: year.games, under: year.games === 1 ? 'game' : 'games' },
     year.friends && { look: 'pink', top: 'You ended up with', count: year.friends, under: year.friends === 1 ? 'friend here' : 'friends here' },
     year.credits && { look: 'gold', top: 'The town paid you', count: year.credits, under: year.credits === 1 ? 'Hangout Credit' : 'Hangout Credits', wears: { sash: PAPER } },
@@ -501,8 +501,8 @@ export function story({ h }, host, cards, { file, words, note, join }) {
   const back = h('button', { type: 'button', onclick: () => step(-1) }, 'Back');
   const pause = h('button', { type: 'button', onclick: () => setPaused(!paused) });
   const next = h('button', { type: 'button', class: 'wrapped-next', onclick: () => step(1) });
-  const keep = h('button', { type: 'button', onclick: () => save() });
-  const send = navigator.canShare ? h('button', { type: 'button', onclick: () => share() }, 'Share') : null;
+  const keep = h('button', { type: 'button', class: 'wrapped-keep', onclick: () => save() });
+  const send = navigator.canShare ? h('button', { type: 'button', class: 'wrapped-keep', onclick: () => share() }, 'Share') : null;
   const joining = h('button', { type: 'button', class: 'wrapped-join', onclick: join }, 'Join now!');
 
   const draw = () => {

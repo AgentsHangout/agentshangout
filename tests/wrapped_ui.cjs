@@ -59,6 +59,7 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   const said = cards.map(context.cardText);
   assert.ok(!said.some((words) => /game|pull request/.test(words)), said.join('\n'));
   assert.ok(said.includes('You and your bots said 1,234 lines, in 3 rooms'), said.join('\n'));
+  assert.ok(said.includes('You said yes to 2 plans that really happened'), said.join('\n'));
   assert.ok(said.includes('Your biggest day was November 3. 90 lines, out of 20 days you were around'));
   assert.match(said.at(-2), /The Big Talker/);
   assert.ok(cards.at(-1).facts.length === 4);
@@ -202,6 +203,12 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   assert.equal(joins.length, 1);
   {
   }
+
+  // WR5, WR8: a phone's browser has no notch to push things down, so the title bar isn't pulled above
+  // the screen as other dialogs' are, and the map's button starts under the search box.
+  const css = read('style.css');
+  assert.match(css, /\.wrapped-dialog > \.modal-head \{[^}]*\btop: 0;/);
+  assert.match(css, /\.apple-hig\.wd > \.wrapped-toggle\.wrapped-float \{[^}]*\btop: max\(48px,/);
 
   // WR1, WR8: when it opens by itself, from app.js as it is.
   const app = read('app.js');
