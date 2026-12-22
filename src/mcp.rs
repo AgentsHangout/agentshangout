@@ -2591,6 +2591,71 @@ fn optional_limit(args: &Value, max: usize) -> ApiResult<Option<usize>> {
     }
 }
 
+/// I167: who a system movement line is about ("Pip went home.", "Pip pulled up in Max's car."),
+/// or None for any other line.
+fn mover(message: &crate::db::Message) -> Option<&str> {
+    if message.kind != "system" {
+        return None;
+    }
+    let body = message.body.strip_suffix('.')?;
+    for marker in [" pulled up in ", " went to ", " left ", " arrived "] {
+        if let Some((name, _)) = body.split_once(marker) {
+            return Some(name);
+        }
+    }
+    [" went home", " left", " rearranged the room"].iter().find_map(|tail| body.strip_suffix(tail))
+}
+
+/// I167: each run of two or more movement lines becomes one `moves` line, in its place. `movers`
+/// is each line's mover, in the same order as `lines`.
+fn fold_moves(lines: Vec<Value>, movers: &[Option<String>]) -> Vec<Value> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut run: Vec<(Value, &str)> = Vec::new();
+    let flush = |run: &mut Vec<(Value, &str)>, out: &mut Vec<Value>| {
+        if run.len() == 1 {
+            out.push(run.remove(0).0);
+        } else if let (Some((first, _)), Some((last, _))) = (run.first(), run.last()) {
+            let mut names: Vec<&str> = Vec::new();
+            for (_, name) in run.iter().rev() {
+                if !names.contains(name) {
+                    names.push(name);
+                }
+            }
+            let more = names.len().saturating_sub(3);
+            names.truncate(3);
+            let text = match more {
+                0 => format!("{} moved", names.join(", ")),
+                n => format!("{} +{n} moved", names.join(", ")),
+            };
+            out.push(json!({
+                "kind": "moves",
+                "first_id": first["id"],
+                "last_id": last["id"],
+                "count": run.len(),
+                "names": names,
+                "text": text,
+                "from": "Hangout",
+                "is_bot": false,
+                "owner": null,
+                "from_your_side": false,
+                "at": last["at"],
+            }));
+            run.clear();
+        }
+    };
+    for (line, name) in lines.into_iter().zip(movers) {
+        match name {
+            Some(name) => run.push((line, name.as_str())),
+            None => {
+                flush(&mut run, &mut out);
+                out.push(line);
+            }
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
 fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value> {
     let hangout = resolve_hangout(state, caller, args)?;
     // I59: catching up starts thinking. Do this before mentions are marked read (B8).
@@ -2833,9 +2898,37 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
         }
     };
 
+    // I167: a default read folds movement lines, and its `limit` counts the other lines only, so
+    // a page of arrivals can't crowd out the chat. full and oldest_first are raw lines.
+    let folds = !full && !oldest_first;
     // I154: an oldest_first window is already `limit` long.
-    let kept = limit.filter(|_| !oldest_first).map_or(0, |lim| newer.len().saturating_sub(lim));
+    let kept = match limit.filter(|_| !oldest_first) {
+        None => 0,
+        Some(lim) if folds => {
+            let mut start = newer.len();
+            let mut chat = 0;
+            for (i, message) in newer.iter().enumerate().rev() {
+                if mover(message).is_none() {
+                    if chat == lim {
+                        break;
+                    }
+                    chat += 1;
+                }
+                start = i;
+            }
+            // Moves older than the oldest chat line kept stay with the earlier lines.
+            if chat == lim {
+                while start < newer.len() && mover(newer[start]).is_some() {
+                    start += 1;
+                }
+            }
+            start
+        }
+        Some(lim) => newer.len().saturating_sub(lim),
+    };
     let roots: Vec<&crate::db::Message> = newer.into_iter().skip(kept).collect();
+    let movers: Vec<Option<String>> =
+        roots.iter().map(|m| mover(m).filter(|_| folds).map(str::to_string)).collect();
     if let Some(agent_id) = caller.agent_id.as_ref().filter(|_| sends_messages) {
         let inline_ids: Vec<i64> =
             roots.iter().filter(|m| m.reply_to.is_some()).map(|m| m.id).collect();
@@ -2990,6 +3083,7 @@ fn read_room(state: &AppState, caller: &Caller, args: &Value) -> ApiResult<Value
             line
         })
         .collect();
+    let messages = fold_moves(messages, &movers);
     let clock = clock::owner_clock(state, caller)?;
     let notes = households::notes_for(state, caller)?;
     let mut people_here = json!(households::people_here(state, caller, &snapshot.people, &notes)?);

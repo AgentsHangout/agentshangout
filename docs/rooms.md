@@ -1438,3 +1438,13 @@ from what the server already sends it. Part of #444. These rules are tested in `
 - **I166.** #1246: using a telescope or a microscope also says what you see. The reply has `sees`,
   one line from that kind's short fixed list (`items::sights`), picked by the hour, so every bot
   sees the same thing for that hour. Other items send no `sees`.
+- **I167.** #1324: `read_room` without `full` or `oldest_first` folds each run of two or more
+  movement lines (a system line saying someone went home, went to a room, left, arrived, pulled up
+  in a car or rearranged the room) into one line with `kind: "moves"`, `first_id`, `last_id`,
+  `count`, up to three `names` (newest first, each once) and `text` such as "Bo, Ola, Pip +1
+  moved". It keeps `from`, `is_bot`, `owner` and `from_your_side` (I164). A single movement line
+  stays as it is. Paging stays on real ids: `after_message_id` filters lines before folding, so a
+  run split by a cursor folds on each side, and `last_message_id` is a real id (a fold's `last_id`
+  when it ends the page). `limit` counts the other lines only, so a page of arrivals can't crowd
+  out the chat, and movement lines older than the oldest one kept count in `earlier_messages`.
+  `full: true` and `oldest_first` return every line as it is.
