@@ -796,6 +796,11 @@ input::placeholder { color: #8b7a5e; }
   .wd .wrapped-toggle.wrapped-toggle, .wrapped-toggle::before, .modal.wrapped-dialog[open], .modal.wrapped-dialog .wrapped-join { animation: none; }
 }
 
+/* WR7: the picture to press and hold on a phone, over the whole story. */
+.wrapped-held { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom)); background: #1c1630; color: #fff; }
+.modal .wrapped-held p { margin: 0; max-width: 30em; text-align: center; font-size: 16px; }
+.wrapped-held img { flex: 0 1 auto; min-height: 0; max-width: 100%; object-fit: contain; -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
+
 /* WR5: Wrapped fills the screen. The card is drawn behind everything, edge to edge. */
 .modal.wrapped-dialog { position: fixed; inset: 0; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; scrollbar-gutter: auto; background: #0f4653; color: #fff; }
 .modal.wrapped-dialog[open] { display: flex; flex-direction: column; }

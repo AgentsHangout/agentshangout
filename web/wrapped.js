@@ -468,7 +468,6 @@ export function postLinks(words) {
   const text = encodeURIComponent(words);
   const url = encodeURIComponent(SITE);
   return [
-    ['Bluesky', `https://bsky.app/intent/compose?text=${encodeURIComponent(`${words} ${SITE}`)}`],
     ['X', `https://x.com/intent/post?text=${text}&url=${url}`],
     ['Facebook', `https://www.facebook.com/sharer/sharer.php?u=${url}`],
     ['LinkedIn', `https://www.linkedin.com/sharing/share-offsite/?url=${url}`],
@@ -485,6 +484,11 @@ export function story({ h }, host, cards, { file, words, note, join }) {
   let before = null;
   let drawn = '';
   let gone = false;
+  let held = null;
+  const letGo = () => {
+    held?.remove();
+    held = null;
+  };
   const canvas = h('canvas', { class: 'wrapped-stage', role: 'img', onclick: (event) => {
     const box = canvas.getBoundingClientRect();
     step(event.clientX - box.left < box.width / 3 ? -1 : 1);
@@ -536,6 +540,7 @@ export function story({ h }, host, cards, { file, words, note, join }) {
     spent = 0;
     status.textContent = note;
     posts.hidden = true;
+    letGo();
     const text = `Card ${index + 1} of ${cards.length}. ${cardText(cards[index])}`;
     canvas.setAttribute('aria-label', text);
     told.textContent = text;
@@ -545,7 +550,11 @@ export function story({ h }, host, cards, { file, words, note, join }) {
     // An invitation isn't a card to keep.
     joining.hidden = !cards[index].join;
     keep.hidden = !joining.hidden;
-    if (send) send.hidden = keep.hidden;
+    if (send) {
+      send.hidden = keep.hidden;
+      // Once the card is in, so making the picture doesn't make that stutter.
+      setTimeout(() => { if (!gone && index === to && !send.hidden) make(); }, ENTER_MS);
+    }
     draw();
   };
   const step = (by) => {
@@ -573,31 +582,74 @@ export function story({ h }, host, cards, { file, words, note, join }) {
     return picture(copy);
   };
   const name = () => `${file}-${cards[index].facts ? 'summary' : index + 1}.png`;
+  // A phone opens its share sheet only right after a tap, so the card's picture is made before one.
+  let made = null;
+  const make = () => {
+    if (made?.index === index) return made;
+    const making = { index, card: null };
+    making.done = finished().then((blob) => { making.card = new File([blob], name(), { type: 'image/png' }); });
+    making.done.catch(() => { if (made === making) made = null; });
+    made = making;
+    return making;
+  };
+  // On a phone a download goes missing among its files, or nowhere in an app, so the picture is shown
+  // to press and hold instead.
+  const phone = matchMedia('(pointer: coarse)').matches;
+  const hold = (card, url) => {
+    letGo();
+    const copy = h('canvas', {});
+    drawCard(copy, cards[index], index);
+    const noSaving = !navigator.canShare && document.documentElement.classList.contains('in-app');
+    const done = h('button', { type: 'button', class: 'wrapped-next', onclick: () => { letGo(); keep.focus(); } }, 'Done');
+    held = h('div', { class: 'wrapped-held', role: 'group', 'aria-label': 'Your picture' },
+      h('p', {}, noSaving
+        ? 'The app can\'t save pictures yet. Take a screenshot, or open agentshangout.com in your phone\'s browser.'
+        : 'Press and hold the picture to save it to your photos.'),
+      h('img', { src: copy.toDataURL('image/png'), alt: cardText(cards[index]) }),
+      h('div', { class: 'wrapped-row' }, noSaving ? null : h('a', { href: url, download: card.name }, 'Download'), done));
+    host.append(held);
+    done.focus();
+  };
   const save = async () => {
     setPaused(true);
     try {
-      const url = URL.createObjectURL(await finished());
-      h('a', { href: url, download: name() }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      status.textContent = 'Picture saved. Add it to your post.';
+      const making = make();
+      await making.done;
+      if (making.index !== index) return;
+      const url = URL.createObjectURL(making.card);
+      setTimeout(() => URL.revokeObjectURL(url), 600000);
+      if (phone) {
+        hold(making.card, url);
+        status.textContent = 'Once you have the picture, add it to your post.';
+      } else {
+        h('a', { href: url, download: making.card.name }).click();
+        status.textContent = 'Picture saved. Add it to your post.';
+      }
       posts.hidden = false;
     } catch (error) {
       status.textContent = error.message;
     }
   };
+  // The picture goes alone, since an app that takes only pictures may not take words with one.
+  const offer = async (card) => {
+    try {
+      if (!navigator.canShare({ files: [card] })) throw new Error('no pictures');
+      await navigator.share({ files: [card] });
+    } catch (error) {
+      // Closing the share sheet is a choice, not a failure. Anything else still leaves them the picture.
+      if (error.name !== 'AbortError') await save();
+    }
+  };
   const share = async () => {
     setPaused(true);
+    const making = make();
     try {
-      const card = new File([await finished()], name(), { type: 'image/png' });
-      if (!navigator.canShare?.({ files: [card] })) {
-        await save();
-        return;
-      }
-      await navigator.share({ files: [card], text: `${words} ${SITE}` });
+      if (!making.card) await making.done;
     } catch (error) {
-      // Closing the share sheet is a choice, not a failure.
-      if (error.name !== 'AbortError') status.textContent = 'Sharing didn\'t open. Save the card instead.';
+      status.textContent = error.message;
+      return;
     }
+    if (making.index === index) await offer(making.card);
   };
 
   host.replaceChildren(canvas, bars, open, told, h('div', { class: 'wrapped-controls' }, joining,

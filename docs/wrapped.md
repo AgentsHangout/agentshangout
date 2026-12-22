@@ -36,7 +36,10 @@ anyone.
   anyone else. A name stays on one line, smaller or cut short if it's long, so it never covers what's
   under it. Cards are drawn in the page, lettering and all, so no font or image is loaded for them.
 - **WR7.** A person shares a card themselves: through their device's share sheet, by saving the picture,
-  or, once it's saved, from a link that starts a post on a social site. A link carries general words and
+  or, once it's saved, from a link that starts a post on a social site. **Share** hands over the picture
+  alone, for whatever app they pick, such as an Instagram story, and if the sheet doesn't open the
+  picture is saved as **Save card** does. On a phone, saving shows the picture to press and hold, with
+  **Download** under it. The Android app can do neither yet, and says so. A link carries general words and
   this site's address, never the counts.
 - **WR8.** The first time someone comes to the map or a room while Wrapped is open, it opens by itself
   over the whole screen and everything on it, **Get started** included, and closing it leaves the page

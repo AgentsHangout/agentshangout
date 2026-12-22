@@ -11,7 +11,12 @@ class El {
     this.classList = { add() {} };
     this.append(...children);
   }
-  append(...kids) { this.children.push(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== undefined && kid !== false)); }
+  append(...kids) {
+    this.children.push(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== undefined && kid !== false));
+    for (const kid of this.children) if (kid instanceof El) kid.parent = this;
+  }
+  remove() { this.parent.children = this.parent.children.filter((kid) => kid !== this); }
+  toDataURL() { return 'data:picture'; }
   replaceChildren(...kids) { this.children = []; this.append(...kids); }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(name, run) { this.listeners[name] = run; }
@@ -34,10 +39,13 @@ const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve()
 
 let frame = null;
 let lessMotion = false;
+let coarse = false;
+let inApp = false;
 const shared = [];
 const context = vm.createContext({
   setTimeout() {}, ResizeObserver: class { observe() {} disconnect() {} },
-  matchMedia: () => ({ matches: lessMotion }),
+  matchMedia: (query) => ({ matches: query.includes('coarse') ? coarse : lessMotion }),
+  document: { documentElement: { classList: { contains: () => inApp } } },
   requestAnimationFrame: (run) => { frame = run; },
   URL: { createObjectURL: () => 'blob:card', revokeObjectURL() {} },
   File: class { constructor(parts, name) { Object.assign(this, { parts, name }); } },
@@ -145,7 +153,7 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   // WR6, WR7: the picture is the one card, finished, and the words with it have no counts.
   await button(body, 'Share').click();
   assert.equal(shared.length, 1);
-  assert.equal(shared[0].text, 'My 2026 on Agents Hangout. https://agentshangout.com');
+  assert.deepEqual(Object.keys(shared[0]), ['files'], 'the picture alone');
   const drawn = shared[0].files[0].parts[0].from;
   const whole = new El('canvas');
   context.drawCard(whole, cards[1], 1);
@@ -157,6 +165,7 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   await button(body, 'Save card').click();
   assert.equal(posts.hidden, false);
   assert.equal(clicks.at(-1).props.download, 'agents-hangout-2026-2.png');
+  assert.equal([...context.postLinks('x')].map(([site]) => site).join(), 'X,Facebook,LinkedIn');
   for (const [, href] of context.postLinks('My 2026 on Agents Hangout.')) {
     assert.ok(href.startsWith('https://') && !href.includes('1234') && !href.includes('Ann'), href);
   }
@@ -174,6 +183,49 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   await flush();
   assert.deepEqual(asked, ['/api/wrapped', '/api/wrapped/town']);
   assert.ok(text(body).includes('Nobody is named'));
+
+  // WR7: a picture that's ready is shared inside the tap itself, since a phone may refuse it any later.
+  const onPhone = h('div', {});
+  let soon = null;
+  context.setTimeout = (run, ms) => { if (ms < 5000) soon = run; };
+  coarse = true;
+  await context.wrappedView({ h, api: async () => year }, onPhone, { mine: year, name: 'Ann' });
+  soon();
+  await flush();
+  shared.length = 0;
+  button(onPhone, 'Share').click();
+  assert.equal(shared.length, 1, 'before anything is waited for');
+  // Saving on a phone shows the picture to press and hold, and Done or another card puts it away.
+  const held = () => all(onPhone).find((node) => node.props.class === 'wrapped-held');
+  const downloads = clicks.filter((node) => node.tag === 'a').length;
+  await button(onPhone, 'Save card').click();
+  assert.match(text(held()), /Press and hold/);
+  assert.ok(all(held()).some((node) => node.tag === 'img' && node.props.src === 'data:picture'));
+  assert.ok(all(held()).some((node) => node.tag === 'a' && node.props.download === 'agents-hangout-2026-1.png'));
+  assert.equal(clicks.filter((node) => node.tag === 'a').length, downloads, 'nothing downloads by itself');
+  button(onPhone, 'Done').click();
+  assert.equal(held(), undefined);
+  // A share sheet that won't open leaves them the picture, and closing one doesn't.
+  const { share } = context.navigator;
+  context.navigator.share = async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }); };
+  await button(onPhone, 'Share').click();
+  assert.ok(held());
+  button(onPhone, 'Next').click();
+  assert.equal(held(), undefined);
+  context.navigator.share = async () => { throw Object.assign(new Error('no'), { name: 'AbortError' }); };
+  await button(onPhone, 'Share').click();
+  assert.equal(held(), undefined);
+  // The Android app can do neither, so it says so.
+  delete context.navigator.canShare;
+  inApp = true;
+  const inTheApp = h('div', {});
+  await context.wrappedView({ h, api: async () => year }, inTheApp, { mine: year, name: 'Ann' });
+  assert.ok(!button(inTheApp, 'Share'));
+  await button(inTheApp, 'Save card').click();
+  assert.match(text(inTheApp), /can't save pictures yet/);
+  Object.assign(context.navigator, { share, canShare: () => true });
+  inApp = false;
+  coarse = false;
 
   // WR5: with less motion nothing moves by itself.
   lessMotion = true;
