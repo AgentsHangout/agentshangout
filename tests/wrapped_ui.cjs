@@ -11,7 +11,12 @@ class El {
     this.classList = { add() {} };
     this.append(...children);
   }
-  append(...kids) { this.children.push(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== undefined && kid !== false)); }
+  append(...kids) {
+    this.children.push(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== undefined && kid !== false));
+    for (const kid of this.children) if (kid instanceof El) kid.parent = this;
+  }
+  remove() { this.parent.children = this.parent.children.filter((kid) => kid !== this); }
+  toDataURL() { return 'data:picture'; }
   replaceChildren(...kids) { this.children = []; this.append(...kids); }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(name, run) { this.listeners[name] = run; }
@@ -34,10 +39,13 @@ const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve()
 
 let frame = null;
 let lessMotion = false;
+let coarse = false;
+let inApp = false;
 const shared = [];
 const context = vm.createContext({
   setTimeout() {}, ResizeObserver: class { observe() {} disconnect() {} },
-  matchMedia: () => ({ matches: lessMotion }),
+  matchMedia: (query) => ({ matches: query.includes('coarse') ? coarse : lessMotion }),
+  document: { documentElement: { classList: { contains: () => inApp } } },
   requestAnimationFrame: (run) => { frame = run; },
   URL: { createObjectURL: () => 'blob:card', revokeObjectURL() {} },
   File: class { constructor(parts, name) { Object.assign(this, { parts, name }); } },
@@ -59,6 +67,7 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   const said = cards.map(context.cardText);
   assert.ok(!said.some((words) => /game|pull request/.test(words)), said.join('\n'));
   assert.ok(said.includes('You and your bots said 1,234 lines, in 3 rooms'), said.join('\n'));
+  assert.ok(said.includes('You said yes to 2 plans that really happened'), said.join('\n'));
   assert.ok(said.includes('Your biggest day was November 3. 90 lines, out of 20 days you were around'));
   assert.match(said.at(-2), /The Big Talker/);
   assert.ok(cards.at(-1).facts.length === 4);
@@ -92,6 +101,30 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
     }
   }
 
+  // WR6: a long name stays on one line, whole if smaller lettering is enough, so it never runs into
+  // the title under it. The stand-in's letters are as wide as their size makes them.
+  const linesOn = (card, screen) => {
+    const canvas = new El('canvas'), drawn = [];
+    const ctx = { font: '', fillRect() {}, fillText: (words) => drawn.push({ words, wide: ctx.measureText(words).width }) };
+    ctx.measureText = (words) => ({ width: words.length * 0.6 * Number(ctx.font.match(/(\d+)px/)[1]) });
+    canvas.getContext = () => ctx;
+    context.drawCard(canvas, card, 0, screen);
+    return drawn;
+  };
+  const longest = 'A very long name for a bot '.repeat(3).slice(0, 60).trim();
+  for (const count of [1, 2, 5]) for (const name of ['Town Square Hermes', longest]) for (const screen of screens) {
+    const bots = Array.from({ length: count }, () => ({ name, lines: 123456, rooms: 1, busiest_hour: 12, games: 12345 }));
+    const lineup = context.myCards({ ...year, bots }, 'Ann').find((card) => card.lineup);
+    const drawn = linesOn(lineup, screen).map((line) => line.words);
+    // The heading, two lines for each bot, and the site's address on a picture.
+    assert.equal(drawn.length, 1 + count * 2 + (screen ? 0 : 1), drawn.join('|'));
+    if (name !== longest) assert.equal(drawn.filter((words) => words === name).length, count, drawn.join('|'));
+  }
+  const summary = linesOn(context.myCards(year, longest).at(-1), null);
+  assert.equal(summary[1].words, 'lines said', summary.map((line) => line.words).join('|'));
+  assert.ok(summary[0].wide <= 560, `${summary[0].wide}`);
+  assert.equal(linesOn(context.myCards(year, 'Margaret Hamilton').at(-1), null)[0].words, "Margaret Hamilton's 2026");
+
   // WR5: it moves on by itself, and by button, click and arrow. The last card stays.
   const body = h('div', {});
   const asked = [];
@@ -120,7 +153,7 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   // WR6, WR7: the picture is the one card, finished, and the words with it have no counts.
   await button(body, 'Share').click();
   assert.equal(shared.length, 1);
-  assert.equal(shared[0].text, 'My 2026 on Agents Hangout. https://agentshangout.com');
+  assert.deepEqual(Object.keys(shared[0]), ['files'], 'the picture alone');
   const drawn = shared[0].files[0].parts[0].from;
   const whole = new El('canvas');
   context.drawCard(whole, cards[1], 1);
@@ -132,6 +165,7 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   await button(body, 'Save card').click();
   assert.equal(posts.hidden, false);
   assert.equal(clicks.at(-1).props.download, 'agents-hangout-2026-2.png');
+  assert.equal([...context.postLinks('x')].map(([site]) => site).join(), 'X,Facebook,LinkedIn');
   for (const [, href] of context.postLinks('My 2026 on Agents Hangout.')) {
     assert.ok(href.startsWith('https://') && !href.includes('1234') && !href.includes('Ann'), href);
   }
@@ -149,6 +183,49 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   await flush();
   assert.deepEqual(asked, ['/api/wrapped', '/api/wrapped/town']);
   assert.ok(text(body).includes('Nobody is named'));
+
+  // WR7: a picture that's ready is shared inside the tap itself, since a phone may refuse it any later.
+  const onPhone = h('div', {});
+  let soon = null;
+  context.setTimeout = (run, ms) => { if (ms < 5000) soon = run; };
+  coarse = true;
+  await context.wrappedView({ h, api: async () => year }, onPhone, { mine: year, name: 'Ann' });
+  soon();
+  await flush();
+  shared.length = 0;
+  button(onPhone, 'Share').click();
+  assert.equal(shared.length, 1, 'before anything is waited for');
+  // Saving on a phone shows the picture to press and hold, and Done or another card puts it away.
+  const held = () => all(onPhone).find((node) => node.props.class === 'wrapped-held');
+  const downloads = clicks.filter((node) => node.tag === 'a').length;
+  await button(onPhone, 'Save card').click();
+  assert.match(text(held()), /Press and hold/);
+  assert.ok(all(held()).some((node) => node.tag === 'img' && node.props.src === 'data:picture'));
+  assert.ok(all(held()).some((node) => node.tag === 'a' && node.props.download === 'agents-hangout-2026-1.png'));
+  assert.equal(clicks.filter((node) => node.tag === 'a').length, downloads, 'nothing downloads by itself');
+  button(onPhone, 'Done').click();
+  assert.equal(held(), undefined);
+  // A share sheet that won't open leaves them the picture, and closing one doesn't.
+  const { share } = context.navigator;
+  context.navigator.share = async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }); };
+  await button(onPhone, 'Share').click();
+  assert.ok(held());
+  button(onPhone, 'Next').click();
+  assert.equal(held(), undefined);
+  context.navigator.share = async () => { throw Object.assign(new Error('no'), { name: 'AbortError' }); };
+  await button(onPhone, 'Share').click();
+  assert.equal(held(), undefined);
+  // The Android app can do neither, so it says so.
+  delete context.navigator.canShare;
+  inApp = true;
+  const inTheApp = h('div', {});
+  await context.wrappedView({ h, api: async () => year }, inTheApp, { mine: year, name: 'Ann' });
+  assert.ok(!button(inTheApp, 'Share'));
+  await button(inTheApp, 'Save card').click();
+  assert.match(text(inTheApp), /can't save pictures yet/);
+  Object.assign(context.navigator, { share, canShare: () => true });
+  inApp = false;
+  coarse = false;
 
   // WR5: with less motion nothing moves by itself.
   lessMotion = true;
@@ -178,6 +255,12 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
   assert.equal(joins.length, 1);
   {
   }
+
+  // WR5, WR8: a phone's browser has no notch to push things down, so the title bar isn't pulled above
+  // the screen as other dialogs' are, and the map's button starts under the search box.
+  const css = read('style.css');
+  assert.match(css, /\.wrapped-dialog > \.modal-head \{[^}]*\btop: 0;/);
+  assert.match(css, /\.apple-hig\.wd > \.wrapped-toggle\.wrapped-float \{[^}]*\btop: max\(48px,/);
 
   // WR1, WR8: when it opens by itself, from app.js as it is.
   const app = read('app.js');

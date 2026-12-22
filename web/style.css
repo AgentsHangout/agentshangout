@@ -777,11 +777,16 @@ input::placeholder { color: #8b7a5e; }
 .wd .wrapped-toggle.wrapped-toggle:hover { background-color: #ffd166; background-image: none; }
 .wrapped-toggle::before { content: ''; width: 14px; height: 24px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -5 12 21' shape-rendering='crispEdges'%3E%3Cpath fill='%232f7bf0' d='M6 0h1v1h-1zM6 1h1v1h-1zM2 2h8v1h-8zM2 3h8v1h-8zM2 4h1v1h-1zM9 4h1v1h-1zM2 5h1v1h-1zM9 5h1v1h-1zM2 6h1v1h-1zM9 6h1v1h-1zM2 7h8v1h-8zM4 8h4v1h-4zM1 9h10v1h-10zM1 10h1v1h-1zM3 10h6v1h-6zM10 10h1v1h-1zM1 11h1v1h-1zM3 11h6v1h-6zM10 11h1v1h-1zM3 12h6v1h-6zM3 13h2v1h-2zM7 13h2v1h-2zM3 14h2v1h-2zM7 14h2v1h-2z'/%3E%3Cpath fill='%231c1630' d='M3 4h6v1h-6zM3 5h1v1h-1zM5 5h2v1h-2zM8 5h1v1h-1zM3 6h6v1h-6zM3 15h2v1h-2zM7 15h2v1h-2z'/%3E%3Cpath fill='%23ffd166' d='M4 5h1v1h-1zM7 5h1v1h-1z'/%3E%3Cpath fill='%236b3a1e' d='M1 1h10v1h-10z'/%3E%3Cpath fill='%238a4b25' d='M3-2h6v3h-6z'/%3E%3Cpath fill='%23e0533d' d='M2-4h2v3h-2zM6-5h2v3h-2z'/%3E%3Cpath fill='%23ffd166' d='M4-5h2v3h-2zM8-4h2v3h-2z'/%3E%3C/svg%3E") center / contain no-repeat; animation: wrapped-hop 1.1s steps(2) infinite; }
 .wd .wrapped-toggle:not(.wrapped-float) { display: inline-flex; }
-.apple-hig.wd > .wrapped-toggle.wrapped-float { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 10px; z-index: 3; display: inline-flex !important; min-height: 44px; padding: 0 12px; }
+/* Under the map's search box, which reaches the button's side of a phone. A notch already pushes it that far down. */
+.apple-hig.wd > .wrapped-toggle.wrapped-float { position: absolute; top: max(48px, calc(8px + env(safe-area-inset-top))); right: 10px; z-index: 3; display: inline-flex !important; min-height: 44px; padding: 0 12px; }
 /* The map's bar has no room for it on a narrow window, so it floats there too. */
 @media (max-width: 1099px) {
   .wd.wd-map:not(.wd-room) .wd-title-actions .wrapped-toggle { display: none; }
   .wd.wd-map:not(.wd-room, .apple-hig) > .wrapped-toggle.wrapped-float { position: absolute; top: 108px; right: 18px; z-index: 3; display: inline-flex !important; min-height: 44px; padding: 0 12px; }
+}
+/* Sideways, the zoom buttons are right under it, so it goes to the left of the search box. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .apple-hig.wd > .wrapped-toggle.wrapped-float { top: calc(8px + env(safe-area-inset-top)); right: auto; left: calc(90px + env(safe-area-inset-left)); }
 }
 @keyframes wrapped-shine { to { background-position: 0 0; } }
 @keyframes wrapped-hop { 50% { transform: translateY(-3px); } }
@@ -791,10 +796,16 @@ input::placeholder { color: #8b7a5e; }
   .wd .wrapped-toggle.wrapped-toggle, .wrapped-toggle::before, .modal.wrapped-dialog[open], .modal.wrapped-dialog .wrapped-join { animation: none; }
 }
 
+/* WR7: the picture to press and hold on a phone, over the whole story. */
+.wrapped-held { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom)); background: #1c1630; color: #fff; }
+.modal .wrapped-held p { margin: 0; max-width: 30em; text-align: center; font-size: 16px; }
+.wrapped-held img { flex: 0 1 auto; min-height: 0; max-width: 100%; object-fit: contain; -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
+
 /* WR5: Wrapped fills the screen. The card is drawn behind everything, edge to edge. */
 .modal.wrapped-dialog { position: fixed; inset: 0; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; scrollbar-gutter: auto; background: #0f4653; color: #fff; }
 .modal.wrapped-dialog[open] { display: flex; flex-direction: column; }
-.wrapped-dialog > .modal-head { position: relative; z-index: 1; margin: 0; padding: calc(10px + env(safe-area-inset-top)) 14px 0; border: 0; background: none; box-shadow: none; pointer-events: none; }
+/* The phone's dialog title bar sticks above its dialog's padding, and this one has none. */
+.wrapped-dialog > .modal-head { position: relative; top: 0; z-index: 1; min-height: 0; margin: 0; padding: calc(10px + env(safe-area-inset-top)) 14px 0; border: 0; background: none; box-shadow: none; pointer-events: none; }
 .wrapped-dialog > .modal-head h2 { padding: 6px 10px; color: #fff; background: #1c1630; font-size: 16px; text-shadow: none; }
 .modal.wrapped-dialog button, .wrapped-row a { min-height: 44px; min-width: 44px; padding: 8px 16px; border: 2px solid #fff; border-radius: 0; background: #1c1630; color: #fff; font: 700 16px/1.3 var(--ui); text-shadow: none; box-shadow: none; pointer-events: auto; }
 .modal.wrapped-dialog button:hover, .wrapped-row a:hover { background: #3b3450; }
@@ -825,6 +836,9 @@ input::placeholder { color: #8b7a5e; }
 @media (max-width: 520px) {
   .wrapped-controls .wrapped-row { gap: 6px; }
   .modal.wrapped-dialog .wrapped-controls button, .wrapped-row a { flex: 1 1 auto; padding: 8px 10px; }
+  /* Moving about on one line, keeping and sharing on the next. */
+  .modal.wrapped-dialog .wrapped-controls .wrapped-row button { flex-basis: 28%; }
+  .modal.wrapped-dialog .wrapped-controls .wrapped-row button.wrapped-keep { flex-basis: 45%; }
 }
 .modal p { margin-bottom: 12px; }
 /* The dialog's title bar, in the same brick-to-copper as the windows. */

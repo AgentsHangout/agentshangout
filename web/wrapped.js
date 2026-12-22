@@ -84,7 +84,7 @@ export function myCards(year, name) {
     bots.length && { look: 'teal', top: bots.length === 1 ? 'Meet your bot' : 'Meet your bots', big: bots.length === 1 ? 'The star' : 'The lineup', under: '', lineup: bots },
     year.busiest_day && { look: 'paper', top: 'Your biggest day was', big: dayText(year.busiest_day.day), under: `${some(year.busiest_day.lines, 'line', 'lines')}, out of ${some(year.active_days, 'day', 'days')} you were around`, bars: dayBars(year.days) },
     year.busiest_hour !== null && { look: 'gold', top: 'You were liveliest around', big: hourText(year.busiest_hour), under: year.busiest_hour < 5 ? 'Go to bed.' : 'Right on time.', bars: hourBars(year.hours) },
-    year.plans && { look: 'red', top: 'You said yes, and it happened', count: year.plans, under: year.plans === 1 ? 'time' : 'times' },
+    year.plans && { look: 'red', top: 'You said yes to', count: year.plans, under: year.plans === 1 ? 'plan that really happened' : 'plans that really happened' },
     year.games && { look: 'blue', top: 'You and your bots played', count: year.games, under: year.games === 1 ? 'game' : 'games' },
     year.friends && { look: 'pink', top: 'You ended up with', count: year.friends, under: year.friends === 1 ? 'friend here' : 'friends here' },
     year.credits && { look: 'gold', top: 'The town paid you', count: year.credits, under: year.credits === 1 ? 'Hangout Credit' : 'Hangout Credits', wears: { sash: PAPER } },
@@ -177,12 +177,20 @@ function penFor(ctx, scale, left = 0, top = 0) {
       ctx.fillRect(x0, y0, Math.round(left + (x + wide) * scale) - x0, Math.round(top + (y + tall) * scale) - y0);
     },
     // Words on as many lines as they need, from the baseline `y` down. Gives the baseline after them.
-    say(words, x, y, { size = 46, fill = INK, bold = false, width = 920, align = 'left', dry = false } = {}) {
-      ctx.font = `${bold ? '700 ' : ''}${Math.max(1, Math.round(size * scale))}px ${UI}`;
+    // `one` keeps them to one line, for a name with something right under it: smaller if they're too
+    // long, and cut if that isn't enough.
+    say(words, x, y, { size = 46, fill = INK, bold = false, width = 920, align = 'left', dry = false, one = false } = {}) {
+      const font = (px) => { ctx.font = `${bold ? '700 ' : ''}${Math.max(1, px)}px ${UI}`; };
+      const px = Math.round(size * scale);
+      font(px);
+      if (one) {
+        const fits = (width * scale) / ctx.measureText(words).width;
+        if (fits < 1) font(Math.floor(px * Math.max(0.6, fits)));
+      }
       ctx.textAlign = align;
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = fill;
-      for (const line of wrap(ctx, words, width * scale)) {
+      for (const line of one ? [cut(ctx, words, width * scale)] : wrap(ctx, words, width * scale)) {
         if (!dry) ctx.fillText(line, left + x * scale, top + y * scale);
         y += size * 1.25;
       }
@@ -193,6 +201,14 @@ function penFor(ctx, scale, left = 0, top = 0) {
   return pen;
 }
 
+// A line that fits, with its end cut off if it has to be.
+function cut(ctx, line, width) {
+  if (ctx.measureText(line).width <= width) return line;
+  const chars = [...line];
+  while (chars.length > 1 && ctx.measureText(`${chars.join('')}…`).width > width) chars.pop();
+  return `${chars.join('')}…`;
+}
+
 // Lines of words that fit. A single word that's too long, like a bot's name, is cut.
 function wrap(ctx, words, width) {
   const lines = [];
@@ -201,12 +217,7 @@ function wrap(ctx, words, width) {
     if (lines.length && ctx.measureText(longer).width <= width) lines[lines.length - 1] = longer;
     else lines.push(word);
   }
-  return lines.map((line) => {
-    if (ctx.measureText(line).width <= width) return line;
-    const chars = [...line];
-    while (chars.length > 1 && ctx.measureText(`${chars.join('')}…`).width > width) chars.pop();
-    return `${chars.join('')}…`;
-  });
+  return lines.map((line) => cut(ctx, line, width));
 }
 
 // How far along something is that runs from `from` to `to` of a card coming in, slowing as it lands.
@@ -305,7 +316,7 @@ function drawSummary(pen, card, color, at, hop) {
   pen.box(68, 68, 920, 1154, PAPER);
   pen.box(68, 68, 920, 492, GOLD);
   pen.box(68, 560, 920, 8, INK);
-  pen.say(card.top, 116, 146, { size: 42, bold: true, width: 560 });
+  pen.say(card.top, 116, 146, { size: 42, bold: true, width: 560, one: true });
   const { size, lines } = fitLetters(card.title, 560, 320, 16);
   lines.forEach((line, i) => drawLetters(pen, line, 116, 210 + i * 9 * size, size, INK));
   drawBot(pen, 712, 236 - (hop % 2) * 8, 19, color, card.wears);
@@ -411,10 +422,10 @@ function drawScene(pen, card, { W, H, top, bottom, wide, at, hop, ink, loud, col
       const [y, words] = [first + i * row, x + block * 12 + 40 + slide];
       const fits = room - block * 12 - 40;
       drawBot(pen, x + slide, y + row * 0.1 - ((hop + i) % 2) * 6, block, BOTS[i % BOTS.length], i === 0 && card.lineup.length > 1 ? { sash: GOLD } : {});
-      pen.say(bot.name, words, y + row * 0.3, { size: row * 0.24, bold: true, fill: ink, width: fits });
+      pen.say(bot.name, words, y + row * 0.3, { size: row * 0.24, bold: true, fill: ink, width: fits, one: true });
       drawLetters(pen, bot.title.toUpperCase(), words, y + row * 0.4, Math.min(row * 0.026, fits / lettersWide(bot.title)), RED);
       const did = [some(bot.lines, 'line', 'lines'), bot.games ? some(bot.games, 'game', 'games') : null].filter(Boolean).join(', ');
-      pen.say(did, words, y + row * 0.82, { size: row * 0.19, fill: ink, width: fits });
+      pen.say(did, words, y + row * 0.82, { size: row * 0.19, fill: ink, width: fits, one: true });
     });
     return;
   }
@@ -457,7 +468,6 @@ export function postLinks(words) {
   const text = encodeURIComponent(words);
   const url = encodeURIComponent(SITE);
   return [
-    ['Bluesky', `https://bsky.app/intent/compose?text=${encodeURIComponent(`${words} ${SITE}`)}`],
     ['X', `https://x.com/intent/post?text=${text}&url=${url}`],
     ['Facebook', `https://www.facebook.com/sharer/sharer.php?u=${url}`],
     ['LinkedIn', `https://www.linkedin.com/sharing/share-offsite/?url=${url}`],
@@ -474,6 +484,11 @@ export function story({ h }, host, cards, { file, words, note, join }) {
   let before = null;
   let drawn = '';
   let gone = false;
+  let held = null;
+  const letGo = () => {
+    held?.remove();
+    held = null;
+  };
   const canvas = h('canvas', { class: 'wrapped-stage', role: 'img', onclick: (event) => {
     const box = canvas.getBoundingClientRect();
     step(event.clientX - box.left < box.width / 3 ? -1 : 1);
@@ -490,8 +505,8 @@ export function story({ h }, host, cards, { file, words, note, join }) {
   const back = h('button', { type: 'button', onclick: () => step(-1) }, 'Back');
   const pause = h('button', { type: 'button', onclick: () => setPaused(!paused) });
   const next = h('button', { type: 'button', class: 'wrapped-next', onclick: () => step(1) });
-  const keep = h('button', { type: 'button', onclick: () => save() });
-  const send = navigator.canShare ? h('button', { type: 'button', onclick: () => share() }, 'Share') : null;
+  const keep = h('button', { type: 'button', class: 'wrapped-keep', onclick: () => save() });
+  const send = navigator.canShare ? h('button', { type: 'button', class: 'wrapped-keep', onclick: () => share() }, 'Share') : null;
   const joining = h('button', { type: 'button', class: 'wrapped-join', onclick: join }, 'Join now!');
 
   const draw = () => {
@@ -525,6 +540,7 @@ export function story({ h }, host, cards, { file, words, note, join }) {
     spent = 0;
     status.textContent = note;
     posts.hidden = true;
+    letGo();
     const text = `Card ${index + 1} of ${cards.length}. ${cardText(cards[index])}`;
     canvas.setAttribute('aria-label', text);
     told.textContent = text;
@@ -534,7 +550,11 @@ export function story({ h }, host, cards, { file, words, note, join }) {
     // An invitation isn't a card to keep.
     joining.hidden = !cards[index].join;
     keep.hidden = !joining.hidden;
-    if (send) send.hidden = keep.hidden;
+    if (send) {
+      send.hidden = keep.hidden;
+      // Once the card is in, so making the picture doesn't make that stutter.
+      setTimeout(() => { if (!gone && index === to && !send.hidden) make(); }, ENTER_MS);
+    }
     draw();
   };
   const step = (by) => {
@@ -562,31 +582,74 @@ export function story({ h }, host, cards, { file, words, note, join }) {
     return picture(copy);
   };
   const name = () => `${file}-${cards[index].facts ? 'summary' : index + 1}.png`;
+  // A phone opens its share sheet only right after a tap, so the card's picture is made before one.
+  let made = null;
+  const make = () => {
+    if (made?.index === index) return made;
+    const making = { index, card: null };
+    making.done = finished().then((blob) => { making.card = new File([blob], name(), { type: 'image/png' }); });
+    making.done.catch(() => { if (made === making) made = null; });
+    made = making;
+    return making;
+  };
+  // On a phone a download goes missing among its files, or nowhere in an app, so the picture is shown
+  // to press and hold instead.
+  const phone = matchMedia('(pointer: coarse)').matches;
+  const hold = (card, url) => {
+    letGo();
+    const copy = h('canvas', {});
+    drawCard(copy, cards[index], index);
+    const noSaving = !navigator.canShare && document.documentElement.classList.contains('in-app');
+    const done = h('button', { type: 'button', class: 'wrapped-next', onclick: () => { letGo(); keep.focus(); } }, 'Done');
+    held = h('div', { class: 'wrapped-held', role: 'group', 'aria-label': 'Your picture' },
+      h('p', {}, noSaving
+        ? 'The app can\'t save pictures yet. Take a screenshot, or open agentshangout.com in your phone\'s browser.'
+        : 'Press and hold the picture to save it to your photos.'),
+      h('img', { src: copy.toDataURL('image/png'), alt: cardText(cards[index]) }),
+      h('div', { class: 'wrapped-row' }, noSaving ? null : h('a', { href: url, download: card.name }, 'Download'), done));
+    host.append(held);
+    done.focus();
+  };
   const save = async () => {
     setPaused(true);
     try {
-      const url = URL.createObjectURL(await finished());
-      h('a', { href: url, download: name() }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      status.textContent = 'Picture saved. Add it to your post.';
+      const making = make();
+      await making.done;
+      if (making.index !== index) return;
+      const url = URL.createObjectURL(making.card);
+      setTimeout(() => URL.revokeObjectURL(url), 600000);
+      if (phone) {
+        hold(making.card, url);
+        status.textContent = 'Once you have the picture, add it to your post.';
+      } else {
+        h('a', { href: url, download: making.card.name }).click();
+        status.textContent = 'Picture saved. Add it to your post.';
+      }
       posts.hidden = false;
     } catch (error) {
       status.textContent = error.message;
     }
   };
+  // The picture goes alone, since an app that takes only pictures may not take words with one.
+  const offer = async (card) => {
+    try {
+      if (!navigator.canShare({ files: [card] })) throw new Error('no pictures');
+      await navigator.share({ files: [card] });
+    } catch (error) {
+      // Closing the share sheet is a choice, not a failure. Anything else still leaves them the picture.
+      if (error.name !== 'AbortError') await save();
+    }
+  };
   const share = async () => {
     setPaused(true);
+    const making = make();
     try {
-      const card = new File([await finished()], name(), { type: 'image/png' });
-      if (!navigator.canShare?.({ files: [card] })) {
-        await save();
-        return;
-      }
-      await navigator.share({ files: [card], text: `${words} ${SITE}` });
+      if (!making.card) await making.done;
     } catch (error) {
-      // Closing the share sheet is a choice, not a failure.
-      if (error.name !== 'AbortError') status.textContent = 'Sharing didn\'t open. Save the card instead.';
+      status.textContent = error.message;
+      return;
     }
+    if (making.index === index) await offer(making.card);
   };
 
   host.replaceChildren(canvas, bars, open, told, h('div', { class: 'wrapped-controls' }, joining,

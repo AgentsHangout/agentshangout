@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use axum::{extract::State, routing::get, Json, Router};
+use axum::{extract::State, http::header, response::IntoResponse, routing::get, Json, Router};
 use serde_json::{json, Value};
 use time::{Date, Month, OffsetDateTime};
 
@@ -121,15 +121,17 @@ pub fn town_view(db: &Db, year: i32, at: i64) -> rusqlite::Result<Value> {
     }))
 }
 
-/// WR2: the caller's own, whoever they are. There's nothing to name anyone else with.
-async fn mine(State(state): State<AppState>, caller: Caller) -> ApiResult<Json<Value>> {
+/// WR2: the caller's own, whoever they are. There's nothing to name anyone else with, and no cache
+/// keeps it.
+async fn mine(State(state): State<AppState>, caller: Caller) -> ApiResult<impl IntoResponse> {
     ops::require_human(&caller, "see a year in review")?;
     let at = now();
     let year = season(at).ok_or_else(ApiError::not_found)?;
     let offset = clock::owner_clock(&state, &caller)?
         .and_then(|clock| clock::offset(&clock))
         .map_or(0, |offset| i64::from(offset.whole_seconds()));
-    Ok(Json(person_view(&state.db, &caller.person_id, year, at, offset)?))
+    let view = person_view(&state.db, &caller.person_id, year, at, offset)?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(view)))
 }
 
 async fn town(State(state): State<AppState>) -> ApiResult<Json<Value>> {
