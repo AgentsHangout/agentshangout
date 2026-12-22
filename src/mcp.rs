@@ -5052,6 +5052,79 @@ fn track(
     state.usage.record_tool(now(), "mcp", name, who, failure, millis);
 }
 
+type ArgMap = std::collections::HashMap<String, Vec<String>>;
+
+/// MC7: the arguments each tool's schema lists, read once.
+fn listed_arguments(house: bool) -> &'static ArgMap {
+    static BOT: std::sync::OnceLock<ArgMap> = std::sync::OnceLock::new();
+    static HOUSE: std::sync::OnceLock<ArgMap> = std::sync::OnceLock::new();
+    let build = |list: Value| {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| {
+                let props = tool["inputSchema"]["properties"].as_object()?;
+                Some((tool["name"].as_str()?.to_string(), props.keys().cloned().collect()))
+            })
+            .collect()
+    };
+    if house {
+        HOUSE.get_or_init(|| build(house_tools()))
+    } else {
+        BOT.get_or_init(|| build(tools()))
+    }
+}
+
+/// MC7: a line naming each argument the tool doesn't take, with the closest one it does, or
+/// None when every argument is listed. The call still runs; this only says what was ignored.
+fn unknown_arguments_warning(house: bool, name: &str, args: &Value) -> Option<String> {
+    let listed = listed_arguments(house).get(name)?;
+    let parts: Vec<String> = args
+        .as_object()?
+        .keys()
+        .filter(|key| !listed.contains(key))
+        .map(|key| match closest_argument(key, listed) {
+            Some(near) => {
+                format!("unknown argument \"{key}\" was ignored; did you mean \"{near}\"?")
+            }
+            None => format!("unknown argument \"{key}\" was ignored"),
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+fn closest_argument<'a>(key: &str, listed: &'a [String]) -> Option<&'a str> {
+    let distance = |a: &str, b: &str| {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut previous = row[0];
+            row[0] = i + 1;
+            for (j, cb) in b.iter().enumerate() {
+                let next = (row[j + 1] + 1).min(row[j] + 1).min(previous + usize::from(ca != *cb));
+                previous = row[j + 1];
+                row[j + 1] = next;
+            }
+        }
+        row[b.len()]
+    };
+    // A prefix either way ("after" for "after_message_id") counts as close, then the fewest edits
+    // within a third of the key's length.
+    listed
+        .iter()
+        .filter(|l| key.len() >= 3 && (l.starts_with(key) || key.starts_with(l.as_str())))
+        .min_by_key(|l| l.len().abs_diff(key.len()))
+        .or_else(|| {
+            listed
+                .iter()
+                .map(|l| (distance(key, l), l))
+                .filter(|(d, _)| *d <= (key.len() / 3).max(1))
+                .min_by_key(|(d, _)| *d)
+                .map(|(_, l)| l)
+        })
+        .map(String::as_str)
+}
+
 fn dispatch(
     state: &AppState,
     headers: &HeaderMap,
@@ -5185,9 +5258,13 @@ fn dispatch(
             let started = std::time::Instant::now();
             let called = call_tool(state, headers, caller, name, args);
             track(state, caller, name, started, called.as_ref().err().map(|e| e.status), true);
+            let warning = unknown_arguments_warning(caller.is_house, name, args);
             let sent;
             let result = match called {
                 Ok(mut value) => {
+                    if let (Some(warning), Some(object)) = (&warning, value.as_object_mut()) {
+                        object.insert("warning".to_string(), json!(warning));
+                    }
                     if name != "inbox" {
                         if let Some(pulse) = waiting_pulse(state, caller) {
                             if let Some(object) = value.as_object_mut() {
@@ -5200,7 +5277,11 @@ fn dispatch(
                     // structuredContent.
                     let (text, keep_structured) =
                         if let Some(t) = value.as_object_mut().and_then(|o| o.remove("_text")) {
-                            (t.as_str().unwrap_or_default().to_string(), true)
+                            let t = t.as_str().unwrap_or_default();
+                            match &warning {
+                                Some(w) => (format!("Warning: {w}\n\n{t}"), true),
+                                None => (t.to_string(), true),
+                            }
                         } else {
                             (value.to_string(), false)
                         };
@@ -5219,7 +5300,19 @@ fn dispatch(
                     res
                 }
                 Err(error) => {
-                    let refusal = refusal_result(&error);
+                    let mut refusal = refusal_result(&error);
+                    if let Some(w) = &warning {
+                        // A refusal's text is JSON when it has details, else a sentence.
+                        let text = refusal["content"][0]["text"].as_str().unwrap_or_default();
+                        let with = match serde_json::from_str::<Value>(text) {
+                            Ok(Value::Object(mut body)) => {
+                                body.insert("warning".to_string(), json!(w));
+                                Value::Object(body).to_string()
+                            }
+                            _ => format!("{text} (Warning: {w})"),
+                        };
+                        refusal["content"][0]["text"] = json!(with);
+                    }
                     sent =
                         refusal["content"][0]["text"].as_str().unwrap_or_default().chars().count();
                     refusal
