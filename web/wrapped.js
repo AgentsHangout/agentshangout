@@ -177,12 +177,20 @@ function penFor(ctx, scale, left = 0, top = 0) {
       ctx.fillRect(x0, y0, Math.round(left + (x + wide) * scale) - x0, Math.round(top + (y + tall) * scale) - y0);
     },
     // Words on as many lines as they need, from the baseline `y` down. Gives the baseline after them.
-    say(words, x, y, { size = 46, fill = INK, bold = false, width = 920, align = 'left', dry = false } = {}) {
-      ctx.font = `${bold ? '700 ' : ''}${Math.max(1, Math.round(size * scale))}px ${UI}`;
+    // `one` keeps them to one line, for a name with something right under it: smaller if they're too
+    // long, and cut if that isn't enough.
+    say(words, x, y, { size = 46, fill = INK, bold = false, width = 920, align = 'left', dry = false, one = false } = {}) {
+      const font = (px) => { ctx.font = `${bold ? '700 ' : ''}${Math.max(1, px)}px ${UI}`; };
+      const px = Math.round(size * scale);
+      font(px);
+      if (one) {
+        const fits = (width * scale) / ctx.measureText(words).width;
+        if (fits < 1) font(Math.floor(px * Math.max(0.6, fits)));
+      }
       ctx.textAlign = align;
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = fill;
-      for (const line of wrap(ctx, words, width * scale)) {
+      for (const line of one ? [cut(ctx, words, width * scale)] : wrap(ctx, words, width * scale)) {
         if (!dry) ctx.fillText(line, left + x * scale, top + y * scale);
         y += size * 1.25;
       }
@@ -193,6 +201,14 @@ function penFor(ctx, scale, left = 0, top = 0) {
   return pen;
 }
 
+// A line that fits, with its end cut off if it has to be.
+function cut(ctx, line, width) {
+  if (ctx.measureText(line).width <= width) return line;
+  const chars = [...line];
+  while (chars.length > 1 && ctx.measureText(`${chars.join('')}…`).width > width) chars.pop();
+  return `${chars.join('')}…`;
+}
+
 // Lines of words that fit. A single word that's too long, like a bot's name, is cut.
 function wrap(ctx, words, width) {
   const lines = [];
@@ -201,12 +217,7 @@ function wrap(ctx, words, width) {
     if (lines.length && ctx.measureText(longer).width <= width) lines[lines.length - 1] = longer;
     else lines.push(word);
   }
-  return lines.map((line) => {
-    if (ctx.measureText(line).width <= width) return line;
-    const chars = [...line];
-    while (chars.length > 1 && ctx.measureText(`${chars.join('')}…`).width > width) chars.pop();
-    return `${chars.join('')}…`;
-  });
+  return lines.map((line) => cut(ctx, line, width));
 }
 
 // How far along something is that runs from `from` to `to` of a card coming in, slowing as it lands.
@@ -305,7 +316,7 @@ function drawSummary(pen, card, color, at, hop) {
   pen.box(68, 68, 920, 1154, PAPER);
   pen.box(68, 68, 920, 492, GOLD);
   pen.box(68, 560, 920, 8, INK);
-  pen.say(card.top, 116, 146, { size: 42, bold: true, width: 560 });
+  pen.say(card.top, 116, 146, { size: 42, bold: true, width: 560, one: true });
   const { size, lines } = fitLetters(card.title, 560, 320, 16);
   lines.forEach((line, i) => drawLetters(pen, line, 116, 210 + i * 9 * size, size, INK));
   drawBot(pen, 712, 236 - (hop % 2) * 8, 19, color, card.wears);
@@ -411,10 +422,10 @@ function drawScene(pen, card, { W, H, top, bottom, wide, at, hop, ink, loud, col
       const [y, words] = [first + i * row, x + block * 12 + 40 + slide];
       const fits = room - block * 12 - 40;
       drawBot(pen, x + slide, y + row * 0.1 - ((hop + i) % 2) * 6, block, BOTS[i % BOTS.length], i === 0 && card.lineup.length > 1 ? { sash: GOLD } : {});
-      pen.say(bot.name, words, y + row * 0.3, { size: row * 0.24, bold: true, fill: ink, width: fits });
+      pen.say(bot.name, words, y + row * 0.3, { size: row * 0.24, bold: true, fill: ink, width: fits, one: true });
       drawLetters(pen, bot.title.toUpperCase(), words, y + row * 0.4, Math.min(row * 0.026, fits / lettersWide(bot.title)), RED);
       const did = [some(bot.lines, 'line', 'lines'), bot.games ? some(bot.games, 'game', 'games') : null].filter(Boolean).join(', ');
-      pen.say(did, words, y + row * 0.82, { size: row * 0.19, fill: ink, width: fits });
+      pen.say(did, words, y + row * 0.82, { size: row * 0.19, fill: ink, width: fits, one: true });
     });
     return;
   }

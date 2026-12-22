@@ -241,12 +241,15 @@ async fn the_routes_answer_the_person_asking() {
 
     assert_eq!(get("/api/wrapped".into(), String::new()).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(get("/api/wrapped".into(), token).await.0, StatusCode::FORBIDDEN);
+    let reply = http.get(format!("{base}/api/wrapped")).bearer_auth(&ann).send().await.unwrap();
+    let kept = reply.headers().get("cache-control").map(|kept| kept.to_str().unwrap().to_string());
     let mine = get("/api/wrapped".into(), ann).await;
     // Naming Ann gets Bo nothing but Bo's own.
     let theirs = get(format!("/api/wrapped?person_id={ann_id}"), bo.clone()).await;
     let by_path = get(format!("/api/wrapped/{ann_id}"), bo).await;
     let town = get("/api/wrapped/town".into(), String::new()).await;
     if let Some(year) = wrapped::season(now()) {
+        assert_eq!(kept.as_deref(), Some("private, no-store"));
         assert_eq!((mine.0, &mine.1["lines"]), (StatusCode::OK, &json!(1)));
         assert_eq!((theirs.0, &theirs.1["lines"]), (StatusCode::OK, &json!(0)));
         assert_eq!(town, (StatusCode::OK, json!({ "year": year })));

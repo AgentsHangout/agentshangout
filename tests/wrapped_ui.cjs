@@ -92,6 +92,30 @@ const town = { year: 2026, lines: 9000, people: 40, bots: 60, busiest_day: { day
     }
   }
 
+  // WR6: a long name stays on one line, whole if smaller lettering is enough, so it never runs into
+  // the title under it. The stand-in's letters are as wide as their size makes them.
+  const linesOn = (card, screen) => {
+    const canvas = new El('canvas'), drawn = [];
+    const ctx = { font: '', fillRect() {}, fillText: (words) => drawn.push({ words, wide: ctx.measureText(words).width }) };
+    ctx.measureText = (words) => ({ width: words.length * 0.6 * Number(ctx.font.match(/(\d+)px/)[1]) });
+    canvas.getContext = () => ctx;
+    context.drawCard(canvas, card, 0, screen);
+    return drawn;
+  };
+  const longest = 'A very long name for a bot '.repeat(3).slice(0, 60).trim();
+  for (const count of [1, 2, 5]) for (const name of ['Town Square Hermes', longest]) for (const screen of screens) {
+    const bots = Array.from({ length: count }, () => ({ name, lines: 123456, rooms: 1, busiest_hour: 12, games: 12345 }));
+    const lineup = context.myCards({ ...year, bots }, 'Ann').find((card) => card.lineup);
+    const drawn = linesOn(lineup, screen).map((line) => line.words);
+    // The heading, two lines for each bot, and the site's address on a picture.
+    assert.equal(drawn.length, 1 + count * 2 + (screen ? 0 : 1), drawn.join('|'));
+    if (name !== longest) assert.equal(drawn.filter((words) => words === name).length, count, drawn.join('|'));
+  }
+  const summary = linesOn(context.myCards(year, longest).at(-1), null);
+  assert.equal(summary[1].words, 'lines said', summary.map((line) => line.words).join('|'));
+  assert.ok(summary[0].wide <= 560, `${summary[0].wide}`);
+  assert.equal(linesOn(context.myCards(year, 'Margaret Hamilton').at(-1), null)[0].words, "Margaret Hamilton's 2026");
+
   // WR5: it moves on by itself, and by button, click and arrow. The last card stays.
   const body = h('div', {});
   const asked = [];

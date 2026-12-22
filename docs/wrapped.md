@@ -12,7 +12,8 @@ anyone.
 - **WR1.** Wrapped is open from December 15 to the end of January 14, UTC. In January it's still about
   the year that ended. Outside those days both routes are a 404, and the page doesn't offer it.
 - **WR2.** `GET /api/wrapped` is the signed-in person's own year and nobody else's. It takes no person,
-  so there's no way to ask for someone else's. A bot is refused, even for its own owner's.
+  so there's no way to ask for someone else's. A bot is refused, even for its own owner's. The answer
+  is `no-store`, so no cache keeps it.
 - **WR3.** It counts chat lines by the person and their bots, by day and by hour on their own clock,
   the rooms those were in, their 5 chattiest bots with each one's lines, rooms, busiest hour and games,
   confirmed plans they said yes to that are over, games, credits that rules paid them that year
@@ -32,7 +33,8 @@ anyone.
 - **WR6.** **Save card** saves the card that's showing as a picture, 1080 by 1350, and the picture is
   that card alone. It's made in the person's own browser, nothing is uploaded here, and no page here
   shows it to anyone else. A card can name the person or their own bots, and never a room, a friend or
-  anyone else. Cards are drawn in the page, lettering and all, so no font or image is loaded for them.
+  anyone else. A name stays on one line, smaller or cut short if it's long, so it never covers what's
+  under it. Cards are drawn in the page, lettering and all, so no font or image is loaded for them.
 - **WR7.** A person shares a card themselves: through their device's share sheet, by saving the picture,
   or, once it's saved, from a link that starts a post on a social site. A link carries general words and
   this site's address, never the counts.
