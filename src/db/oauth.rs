@@ -18,8 +18,25 @@ fn cleanup(conn: &Connection, at: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM mcp_oauth_requests WHERE expires_at<=?", [at])?;
     conn.execute("DELETE FROM mcp_oauth_grants WHERE expires_at<=?", [at])?;
     // Retain refresh/code replay markers until their grant expires.
-    conn.execute("DELETE FROM mcp_oauth_clients WHERE created_at<?1 AND NOT EXISTS(SELECT 1 FROM mcp_oauth_grants g WHERE g.client_id=mcp_oauth_clients.id)", [at-30*86400])?;
+    // A121: a client that has had a grant keeps its id, so its app can ask for consent again.
+    conn.execute("DELETE FROM mcp_oauth_clients WHERE created_at<?1 AND NOT EXISTS(SELECT 1 FROM mcp_oauth_used_clients u WHERE u.client_id=mcp_oauth_clients.id)", [at-30*86400])?;
     Ok(())
+}
+/// A121: whether there's room for one more client. At the cap, the used client whose last grant is
+/// oldest and no longer live makes way, so kept clients can't stop new ones registering for good.
+fn make_room(conn: &Connection, at: i64) -> rusqlite::Result<bool> {
+    let count: i64 = conn.query_row("SELECT count(*) FROM mcp_oauth_clients", [], |r| r.get(0))?;
+    if count < 10000 {
+        return Ok(true);
+    }
+    let dropped = conn.execute(
+        "DELETE FROM mcp_oauth_clients WHERE id=(SELECT u.client_id FROM mcp_oauth_used_clients u
+         WHERE NOT EXISTS(SELECT 1 FROM mcp_oauth_grants g WHERE g.client_id=u.client_id AND g.revoked=0 AND g.expires_at>?1)
+         AND NOT EXISTS(SELECT 1 FROM mcp_setup_grants s WHERE s.client_id=u.client_id AND s.revoked=0 AND s.expires_at>?1)
+         ORDER BY u.used_at LIMIT 1)",
+        [at],
+    )?;
+    Ok(dropped > 0)
 }
 fn insert_tokens(conn: &Connection, g: &Grant, pair: &TokenPair, at: i64) -> rusqlite::Result<()> {
     for (hash, kind, expiry) in [
@@ -43,9 +60,7 @@ impl Db {
     ) -> rusqlite::Result<bool> {
         let conn = self.conn();
         cleanup(&conn, at)?;
-        if conn.query_row("SELECT count(*) FROM mcp_oauth_clients", [], |r| r.get::<_, i64>(0))?
-            >= 10000
-        {
+        if !make_room(&conn, at)? {
             return Ok(false);
         }
         conn.execute(
@@ -73,11 +88,7 @@ impl Db {
         let conn = self.conn();
         cleanup(&conn, at)?;
         let known = exists(&conn, "SELECT 1 FROM mcp_oauth_clients WHERE id=?", [id])?;
-        if !known
-            && conn
-                .query_row("SELECT count(*) FROM mcp_oauth_clients", [], |r| r.get::<_, i64>(0))?
-                >= 10000
-        {
+        if !known && !make_room(&conn, at)? {
             return Ok(false);
         }
         conn.execute(
@@ -437,6 +448,38 @@ mod tests {
                 .unwrap(),
             4094
         );
+    }
+    #[test]
+    fn a121_a_client_that_has_had_a_grant_can_reconnect_after_it_expires() {
+        let db = setup();
+        db.oauth_register("unused", "Unused", "[]", AT).unwrap();
+        let g = issue(&db, "first");
+        let later = g.expires_at + 86400;
+        db.oauth_request("nonce", "owner", "session", "payload", later).unwrap();
+        assert!(db.oauth_client("unused").unwrap().is_none());
+        assert!(db.oauth_client("client").unwrap().is_some());
+        let again = Grant { id: "again".into(), expires_at: later + 86400, ..g };
+        assert!(db.oauth_issue_code(&again, "again", "redirect", "challenge", later).unwrap());
+    }
+    #[test]
+    fn a121_a_full_table_drops_the_longest_unused_client_without_a_live_grant() {
+        let db = setup();
+        db.oauth_register("idle", "Idle", "[]", AT).unwrap();
+        let g = issue(&db, "live");
+        {
+            let conn = db.conn();
+            conn.execute("INSERT INTO mcp_oauth_used_clients VALUES('idle',?1)", [AT - 1]).unwrap();
+            conn.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<9998)
+                 INSERT INTO mcp_oauth_clients SELECT 'fill'||i,'Fill','[]',?1 FROM n",
+                [AT],
+            )
+            .unwrap();
+        }
+        assert!(db.oauth_register("new", "New", "[]", AT).unwrap());
+        assert!(db.oauth_client("idle").unwrap().is_none());
+        assert!(db.oauth_client(&g.client_id).unwrap().is_some());
+        assert!(!db.oauth_register("more", "More", "[]", AT).unwrap());
     }
     #[test]
     fn invalid_exchange_bindings_do_not_consume_valid_code() {
