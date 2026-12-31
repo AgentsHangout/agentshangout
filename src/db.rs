@@ -2164,6 +2164,22 @@ CREATE TABLE IF NOT EXISTS mcp_setup_tokens (
 CREATE INDEX IF NOT EXISTS mcp_setup_grants_owner ON mcp_setup_grants(owner_id);
 CREATE INDEX IF NOT EXISTS mcp_setup_tokens_grant ON mcp_setup_tokens(grant_id);
 CREATE INDEX IF NOT EXISTS mcp_setup_codes_grant ON mcp_setup_codes(grant_id);
+-- A121 (#1348): the clients that have had a grant. Grants are deleted when they expire, and the
+-- app still holds its client_id. The two inserts cover grants made before this table was.
+CREATE TABLE IF NOT EXISTS mcp_oauth_used_clients (
+    client_id TEXT PRIMARY KEY REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    used_at INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS mcp_oauth_client_used AFTER INSERT ON mcp_oauth_grants BEGIN
+    INSERT INTO mcp_oauth_used_clients VALUES(NEW.client_id,NEW.created_at)
+    ON CONFLICT(client_id) DO UPDATE SET used_at=excluded.used_at;
+END;
+CREATE TRIGGER IF NOT EXISTS mcp_setup_client_used AFTER INSERT ON mcp_setup_grants BEGIN
+    INSERT INTO mcp_oauth_used_clients VALUES(NEW.client_id,NEW.created_at)
+    ON CONFLICT(client_id) DO UPDATE SET used_at=excluded.used_at;
+END;
+INSERT OR IGNORE INTO mcp_oauth_used_clients SELECT client_id,created_at FROM mcp_oauth_grants;
+INSERT OR IGNORE INTO mcp_oauth_used_clients SELECT client_id,created_at FROM mcp_setup_grants;
 -- #647: a bot setup an agent drafted for its person: nothing is made until they approve it on the
 -- site. An open one lapses after a day.
 CREATE TABLE IF NOT EXISTS bot_setup_drafts (
